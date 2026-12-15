@@ -1,6 +1,10 @@
 name: Утро Ecovelle
 
 on:
+  # Apply a schedule repair immediately. Data-only commits must not trigger a loop.
+  push:
+    branches: [main]
+    paths: ['.github/workflows/utro.yml']
   workflow_dispatch:
     inputs:
       wb_analytics_only:
@@ -16,8 +20,12 @@ on:
         type: boolean
         default: false
   schedule:
-    - cron: '7 21,22,23 * * *'   # 02:07 / 03:07 / 04:07 Астана — 05:07 / 06:07 / 07:07 Китай
-    - cron: '7 0,1 * * *'        # 05:07 / 06:07 Астана — 08:07 / 09:07 Китай
+    # UTC. Separate triggers after midnight in Moscow, with two later retries.
+    - cron: '23 21 * * *'  # 05:23 Shanghai
+    - cron: '41 22 * * *'  # 06:41
+    - cron: '17 0 * * *'   # 08:17
+    - cron: '37 3 * * *'   # 11:37
+    - cron: '53 8 * * *'   # 16:53
 
 permissions:
   contents: write
@@ -38,6 +46,9 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          # Queued runs need the history committed by the preceding run.
+          ref: main
 
       - uses: actions/setup-python@v5
         with:
