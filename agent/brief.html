@@ -63,7 +63,22 @@ const cls=id=>id==='oz'?'oz':'wb';
 const head=(id,note='',badge='')=>`<div class="market-head ${cls(id)}"><div class="logo">${id==='oz'?'OZ':'WB'}</div><div><h3>${title(id)}</h3><p class="note">${esc(note)}</p></div>${badge?`<span class="badge ${badge.includes('непол')?'warn':''}">${esc(badge)}</span>`:''}</div>`;
 const start=D.periodStart||shift(D.today,-90),end=shift(D.today,-1);let current={from:end,to:end};
 const span=current=>Math.round((date(current.to)-date(current.from))/86400000)+1;
-const periodWords=()=>current.from===end&&current.to===end?'за вчера':current.from===shift(D.today,-7)&&current.to===end?'за 7 дней':current.from===monthShift(D.today,-1)&&current.to===end?'за месяц':current.from===start&&current.to===end?'за 3 месяца':`за ${span(current)} дн.`;
+const reportDay=new Intl.DateTimeFormat('sv-SE',{timeZone:D.timezone});
+const outdated=()=>!D.demo&&reportDay.format(new Date())>D.today;
+function showReportDate(){
+ const stale=outdated();
+ document.querySelector('[data-period="yesterday"]').textContent=stale?short(end):'Вчера';
+ let badge=$('report-date');
+ if(stale&&!badge){
+  badge=document.createElement('span');
+  badge.id='report-date';
+  badge.className='badge warn';
+  badge.textContent='Обновление задерживается · данные по '+short(end)+' включительно';
+  $('sources').prepend(badge);
+ }else if(!stale&&badge)badge.remove();
+ return stale;
+}
+const periodWords=()=>current.from===end&&current.to===end?(outdated()?'за '+short(end):'за вчера'):current.from===shift(D.today,-7)&&current.to===end?'за 7 дней':current.from===monthShift(D.today,-1)&&current.to===end?'за месяц':current.from===start&&current.to===end?'за 3 месяца':`за ${span(current)} дн.`;
 function totals(id,range){const market=D.markets[id],expected=eachDay(range.from,range.to),days=expected.filter(day=>Object.hasOwn(market.days,day));const out={count:days.length,expected:expected.length,complete:days.length===expected.length,products:{},geo:{}};
  for(const key of ['orders','orderAmount','active','cancelledOrders','buyouts','returns','netPayout','deliveredCohort','cancels','fbo','fbs']){const values=days.map(day=>market.days[day][key]);out[key]=values.length&&values.every(v=>v!==null&&v!==undefined)?values.reduce((a,b)=>a+b,0):null;}
  for(const day of days){const row=market.days[day];for(const [sku,value] of Object.entries(row.products)){const product=out.products[sku]??={orders:0,buyouts:id==='wb'?0:null,returns:id==='wb'?0:null};for(const k of ['orders','buyouts','returns'])if(product[k]!==null)product[k]+=value[k]||0;}for(const [name,n] of Object.entries(row.geo))out.geo[name]=(out.geo[name]||0)+n;}
@@ -126,5 +141,8 @@ let hiddenAt=null;document.addEventListener('visibilitychange',()=>{if(document.
 window.addEventListener('pageshow',event=>{if(event.persisted)reloadFresh();});
 function applyTheme(theme){document.documentElement.dataset.theme=theme;$('theme').textContent=theme==='dark'?'Светлая тема':'Тёмная тема';}let savedTheme;try{savedTheme=localStorage.getItem('utro_theme');}catch(_){}applyTheme(savedTheme||((window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches)?'dark':'light'));$('theme').addEventListener('click',()=>{const theme=document.documentElement.dataset.theme==='dark'?'light':'dark';applyTheme(theme);try{localStorage.setItem('utro_theme',theme);}catch(_){}});
 $('export').addEventListener('click',()=>{const rows=[['Дата','Площадка','Полнота данных','Валюта','Заказанные позиции','Сумма заказов','Выкупы по дате','Возвраты','Предварительно начислено','Отменённые заказы периода','Доставлено из заказов периода','Основание выкупов/возвратов','Полнота начислений','Валюта начислений','Количества подтверждены']];for(const day of eachDay(current.from,current.to))for(const id of MARKET_ORDER){const row=D.markets[id].days[day],finance=id==='oz'?D.markets[id].financeDays?.[day]:row;rows.push([day,title(id),row?'доступен':'нет данных',(id==='wb'?row?.orderCurrency:D.markets[id].currency)||'',row?.orders??'',row?.orderAmount==null?'':row.orderAmount/100,finance?.buyouts??'',finance?.returns??'',finance?.netPayout==null?'':finance.netPayout/100,row?.cancelledOrders??'',id==='oz'?(row?.deliveredCohort??''):'',id==='oz'?'Дата начисления Ozon':'Дата события WB',finance?'доступен':'нет данных',id==='oz'?(D.markets[id].financeCurrency||''):'RUB',finance?.buyouts==null?'нет':'да']);}const quote=value=>'"'+String(value).replace(/"/g,'""')+'"';const text='\ufeff'+rows.map(row=>row.map(quote).join(';')).join('\r\n');const link=document.createElement('a'),url=URL.createObjectURL(new Blob([text],{type:'text/csv;charset=utf-8'}));link.href=url;link.download=`ecovelle-${current.from}-${current.to}.csv`;link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);});
-renderStock();renderHealth();setRange(current.from,current.to);
+renderStock();renderHealth();showReportDate();setRange(current.from,current.to);
+setInterval(()=>{
+ if(outdated()!==Boolean($('report-date'))){showReportDate();render();}
+},60000);
 </script></body></html>
