@@ -84,12 +84,16 @@ def build_data(state):
                 else:
                     counts[record['sku']] += 1
         data['stockRates'][market] = {sku: count / 30 for sku, count in counts.items()}
+    data['wbSettlements'] = state.get('wb_settlements', {}) if run['status'].get('wb_settlements',{}).get('ok') else {}
     return data
 
 
 def render(data, template=None):
     template = template if template is not None else (HERE / 'brief.html').read_text(encoding='utf-8')
     payload = json.dumps(data, ensure_ascii=False, allow_nan=False).replace('<', '\\u003c').replace('\u2028', '\\u2028').replace('\u2029', '\\u2029')
+    if '__FINANCE_HTML__' in template:
+        template = template.replace('__FINANCE_HTML__', (HERE / 'finance.html').read_text(encoding='utf-8'))
+        template = template.replace('__FINANCE_JS__', (HERE / 'finance.js').read_text(encoding='utf-8'))
     return template.replace('__DATA__', payload)
 
 

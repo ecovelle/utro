@@ -59,7 +59,7 @@ body{{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,-ap
 (function(){{
   try{{
     var K='utro_seen';
-    function bust(){{location.replace(location.pathname+'?_r='+Date.now());}}
+    function bust(){{location.replace(location.pathname+'?_r='+Date.now()+location.hash);}}
     window.addEventListener('pageshow',function(e){{if(e.persisted)bust();}});
     document.addEventListener('visibilitychange',function(){{
       if(document.visibilityState==='visible'){{

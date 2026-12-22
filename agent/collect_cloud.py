@@ -78,6 +78,7 @@ def req(url, method='GET', headers=None, body=None, timeout=180, tries=4):
     raise RuntimeError(f'{method} {url[:90]} -> {last}')
 
 
+from wb_finance import settlements
 from history import read_history, write_history, add_coverage
 from wb_analytics import collect as collect_wb_analytics
 from metrics import WB_NM, WB_ART, OZ_ART, normalize_oz, normalize_wb
@@ -500,6 +501,11 @@ def main():
         status['oz_finance'] = {'ok': False, 'error': 'Начисления Ozon не обновились; сохранена предыдущая история'}
         status['oz_quantities'] = {'ok': False, 'error': 'Количества Ozon не обновились'}
         log('!! oz_finance: финансовый источник не обновился')
+    try:
+        state['wb_settlements'] = settlements(req, WB_TOKEN, today)
+        status['wb_settlements'] = {'ok':True}
+    except Exception:
+        status['wb_settlements'] = {'ok':False,'error':'Нет полной выгрузки ежедневных расчётов WB в тенге'}
     for name, function in [('oz_stock', oz_stock), ('oz_actions', oz_actions), ('wb_stock', wb_stock),
                            ('wb_prices', wb_prices), ('wb_feedback', wb_feedback), ('wb_promos', wb_promos)]:
         try:

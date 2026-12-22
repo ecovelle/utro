@@ -1,0 +1,16 @@
+const assert=require('node:assert/strict');
+const {compute,verify,parseCost}=require('../agent/finance.js');
+const w={start:'2026-11-22',end:'2026-11-22',wb:100000,oz:50000,sales:50000,delivery:3000,fees:5000,refunds:2000,storage:1000,packing:500,transport:300,extra:0,adjustment:0,ads:9000,other:4000};
+const r={start:w.start,end:w.end,created:'2026-12-22',id:w.start+'_'+w.end,weeks:[w],payment:null};
+const b={format:'ecovelle-ledger-1',revision:1,reports:[r]};
+verify(b);
+assert.equal(compute(r).total.result,169500);
+assert.equal(compute(r).total.tax,5700);
+assert.equal(parseCost('1 234,50'),123450);
+assert.equal(parseCost('-15'),null);
+assert.equal(parseCost('1.225'),null);
+assert.throws(()=>verify({...b,reports:[r,r]}));
+r.payment={at:new Date().toISOString(),amount:169500,snapshot:JSON.stringify(r.weeks)};
+verify(b);w.other=1;assert.throws(()=>verify(b));w.other=4000;
+delete w.storage;assert.throws(()=>verify(b));
+console.log('Finance checks passed');

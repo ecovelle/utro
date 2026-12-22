@@ -1,0 +1,82 @@
+<style>
+.finance-open .appbar .sub,.finance-open .appnav{display:none}
+#finance{--green:#206449;--pale:#e4f3eb;--red:#a13b37;font-variant-numeric:tabular-nums;margin-top:18px}
+:root[data-theme=dark] #finance{--green:#96dfb8;--pale:#19372e;--red:#ffb2aa}
+#finance[hidden],#sales[hidden],#finance [hidden]{display:none!important}
+#finance h1{margin:6px 0 4px;font-size:clamp(25px,3vw,35px);letter-spacing:-.04em}
+#finance h2{font-size:19px;margin:0 0 4px}
+#finance p{margin:5px 0;font-size:13px;color:var(--muted)}
+#finance .frow,.f-tools{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+#finance .f-tools{justify-content:flex-start;gap:7px}
+#finance button,#finance select,.fin-link{font-size:13px;line-height:1.4;font-weight:600;padding:9px 13px;border:1px solid var(--line);border-radius:9px;background:var(--card);color:var(--ink)}
+#finance button:hover,.fin-link:hover{background:var(--soft)}
+.fin-link{white-space:nowrap;text-decoration:none}
+#finance .primary,.fin-link[aria-current=page]{background:#205844;color:white;border-color:#205844}
+#finance .primary:hover{background:#133e2e}
+#finance button:disabled{opacity:.58;cursor:default}
+#finance .panel{border:1px solid var(--line);border-radius:14px;background:var(--card);padding:19px;margin:15px 0}
+#finance .totals{display:grid;grid-template-columns:1.4fr 1fr 1fr 1fr;gap:12px;margin-top:18px}
+#finance .stat{background:var(--card);border:1px solid var(--line);padding:18px;border-radius:14px;min-width:0;font-size:13px}
+#finance .stat strong{display:block;font-size:clamp(19px,2vw,28px);letter-spacing:-.04em;line-height:1.25;margin:10px 0;overflow-wrap:anywhere}
+#finance .hero{background:#184a3b;color:#fff;border-color:#184a3b}
+#finance .hero p{color:#c0e0d4}
+#finance .ok,#finance .pending{display:inline-flex;font-size:12px;line-height:1.5;font-weight:650;border-radius:7px;padding:5px 10px;align-items:center}
+#finance .ok{background:var(--pale);color:var(--green)}
+#finance .pending{background:#fff0d5;color:#88500a}
+#finance .error{color:var(--red);font-weight:600}
+#finance .fscroll{overflow:auto;margin-top:14px}
+#finance table{width:100%;border-collapse:collapse;min-width:940px;font-size:13px}
+#finance th,#finance td{padding:13px 7px;text-align:right;white-space:nowrap;border-bottom:1px solid var(--line);background:transparent;color:inherit;font-size:13px;letter-spacing:normal;text-transform:none}
+#finance th{font-weight:500;color:var(--muted);font-size:12px}
+#finance tr>:first-child{text-align:left}
+#finance tbody td:last-child,#finance tfoot{font-weight:700;color:var(--green)}
+#finance tfoot td{background:var(--soft);border:0}
+#finance input[type=text]{width:92px;max-width:100%;padding:8px;text-align:right;border:1px solid var(--line);border-radius:7px;background:var(--bg);color:var(--ink);font:inherit}
+#finance input:invalid,#finance input[aria-invalid=true]{border-color:var(--red)}
+#finance .pair{display:grid;grid-template-columns:1fr 1fr;gap:24px}
+#finance .item{display:flex;justify-content:space-between;border-bottom:1px solid var(--line);padding:9px 0;gap:9px}
+#finance .item b{white-space:nowrap}
+#finance .item:last-child{border:0;color:var(--green);font-weight:700}
+#finance .f-label{font-size:11px;text-transform:uppercase;letter-spacing:1.5px;font-weight:600;color:var(--muted)}
+#finance dialog{background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:16px;padding:24px;max-width:min(94vw,460px)}
+#finance dialog::backdrop{background:#11203380}
+#finance dialog label{display:flex;gap:10px;margin:17px 0;align-items:flex-start}
+#finance dialog input{width:19px;height:19px;flex-shrink:0}
+@media(max-width:900px){#finance .totals{grid-template-columns:1fr 1fr}#finance .pair{grid-template-columns:1fr}.appbar .fin-link{order:1}.appbar .sub{order:2}}
+@media(max-width:650px){
+#finance .panel,#finance .stat{padding:13px}#finance .totals{gap:7px}#finance .stat strong{font-size:17px}
+#finance table,#finance tbody,#finance tfoot{display:block;min-width:0}
+#finance tr{display:grid;grid-template-columns:1fr 1fr;gap:7px;padding:12px 0;border-top:1px solid var(--line)}
+#finance thead{display:none}#finance tr td{border:0;text-align:left;padding:3px 4px;font-size:14px}
+#finance td:before{content:attr(data-label);display:block;font-size:11px;color:var(--muted);font-weight:400}
+#finance td:first-child{grid-column:1/-1;font-weight:700}
+#finance input[type=text]{width:100%;font-size:16px}#finance .f-tools select{max-width:82vw}
+}
+</style>
+<section id="finance" hidden>
+<div class="frow"><div><div class="f-label">Ecovelle · Журнал расчётов</div><h1>Финансы</h1></div>
+<div class="f-tools"><button id="attach">Открыть журнал</button><button id="syncBook" hidden>Обновить</button><button id="fcsv" hidden>Скачать CSV</button></div></div>
+<div id="fmessage" role="status"></div>
+<div id="emptyLedger" class="panel"><h2>Подключите журнал Ecovelle</h2><p>На Mac в Chrome выберите «Журнал Ecovelle.json» в папке «Финансы Ecovelle». Здесь будут выплаты, услуги 353 и отметки об оплате. Файл остаётся на компьютере.</p><p>Пока журнал не открыт, статус оплаты неизвестен.</p></div>
+<div id="financeData" hidden>
+<div class="panel frow"><div><div class="f-tools"><select aria-label="История отчётов" id="historyList"></select><span id="paidFlag"></span></div><p id="datesInfo"></p></div>
+<div><div class="f-label">Следующий период с</div><strong id="nextDate"></strong></div></div>
+<div class="totals" id="totalsFinance"></div>
+<div class="panel"><div class="frow"><h2>Выплаты по неделям, ₸</h2><span id="saveState"></span></div>
+<p>WB и Ozon по дате зачисления. Kaspi после комиссий и доставки. В рекламу вносите только то, что оплатили вне площадок.</p>
+<div class="fscroll"><table id="weekTable"></table></div>
+<p id="fnotes"></p></div>
+<div class="panel frow" id="payPanel"><div><h2 id="payTitle">Расчёт с партнёрами</h2><p id="payNote"></p></div>
+<div class="f-tools"><button id="saveBook">Сохранить расходы</button><button class="primary" id="markPaid">Отметить оплату</button></div></div>
+<div class="panel pair"><div><h2>Удержания Kaspi</h2><div id="kaspiInfo"></div></div><div><h2>Услуги 353</h2><div id="ffInfo"></div></div></div>
+<details class="panel" id="apiPanel" hidden><summary>Сверка с начислениями WB и Ozon</summary>
+<p>Начисления по датам отчётов могут поступить на счёт позднее. Они не прибавляются к выплатам и не меняют закрытые суммы.</p>
+<div id="apiAmounts"></div></details>
+<p>Расчётный налог 3% по вашему правилу применяется к сумме выплат до услуг 353 и внешних расходов. Это управленческий расчёт без себестоимости. Он не определяет размер долей партнёров.</p>
+<p>Статусы и расходы хранятся в одном файле на Mac. Для расчётов используйте только основной журнал. Копии могут устареть.</p>
+</div>
+<dialog id="payDialog"><h2>Подтвердить состоявшуюся оплату</h2><p id="payDetails"></p>
+<label><input type="checkbox" id="paidCheck">Я уже рассчитался со всеми партнёрами за этот период и проверил расходы. Закрыть отчёт без повторной выплаты.</label>
+<div class="f-tools"><button id="cancelPaid">Отмена</button><button class="primary" disabled id="yesPaid">Закрыть отчёт</button></div></dialog>
+<input type="file" id="readBook" accept=".json" hidden>
+</section>
