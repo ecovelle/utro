@@ -3,7 +3,7 @@ const FinanceExport=(()=>{
 const escape=v=>String(v).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
 const date=d=>d.split('-').reverse().join('.');
 const period=w=>date(w.start)+' – '+date(w.end);
-const state=w=>w.payment?'Закрыто':w.installments?'Частично':w.pending?'Ждём выплату':'Открыто';
+const state=w=>w.payment?'Закрыто':w.installments?.at(-1)?.scope==='wb-oz'?'Остался Kaspi':w.installments?'Частично':w.pending?'Ждём выплату':'Открыто';
 const cash=x=>(x/100).toLocaleString('ru-RU',{minimumFractionDigits:2,maximumFractionDigits:2});
 const sum=(a,k)=>a.reduce((v,r)=>v+(r[k]??0),0);
 function sheets(b,s){
@@ -29,8 +29,8 @@ function sheets(b,s){
   cols('Недели',[29,19,18,18,18,19,16,16,16,16,18,19,19,19,19],
    ['Неделя','Статус','Wildberries','Ozon','Kaspi','Получено','Налог 3%','Реклама','Прочие','Оплата 353','Распределено','Остаток','Жанна 60%','Каншай 40%','Ожидается'],
    weeks.map(w=>[period(w),state(w),w.wbBank,w.ozBank,w.kaspi,w.bank,w.tax,w.ads,w.other,w.used353,w.settled,w.left,w.zhanna,w.kanshai,w.pending])),
-  cols('Расчёты',[29,26,21,21,21],['Неделя','Отметка · Алматы','Всего','Жанна 60%','Каншай 40%'],
-   weeks.flatMap(w=>(w.installments??(w.payment?[w.payment]:[])).map(p=>[period(w),new Date(p.at).toLocaleString('ru-RU',{timeZone:'Asia/Almaty'}),p.amount,p.zhanna,p.kanshai]))),
+  cols('Расчёты',[29,26,21,21,21,25],['Неделя','Отметка · Алматы','Всего','Жанна 60%','Каншай 40%','Площадки'],
+   weeks.flatMap(w=>(w.installments??(w.payment?[w.payment]:[])).map(p=>[period(w),new Date(p.at).toLocaleString('ru-RU',{timeZone:'Asia/Almaty'}),p.amount,p.zhanna,p.kanshai,p.scope==='wb-oz'?'WB и Ozon':w.installments?.[0]?.scope==='wb-oz'?'Kaspi':'По поступлениям']))),
   cols('Сверка',[29,18,18,29,18,18,29,18,18,18,18,18],
    ['Неделя','WB отчёт','WB банк','Даты WB','Ozon отчёт','Ozon банк','Даты Ozon','Kaspi продажи','Комиссии','Доставка','Возвраты','Kaspi нетто'],
    weeks.map(w=>[period(w),w.wb,w.wbBank,w.wbDates.map(date).join(', '),w.oz,w.ozBank,w.ozDates.map(date).join(', '),w.sales,w.fees,w.delivery,w.refunds,w.kaspi])),

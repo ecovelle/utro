@@ -56,8 +56,22 @@ const {createHash,randomBytes}=require('node:crypto');
    await phone.click(weeks);await phone.click('#weekPayments [data-close]');
    await phone.waitForSelector('#fmessage .error');await phone.click('#syncBook');
    await phone.waitForSelector('#weekPayments [data-close]:enabled');
-   await phone.click('#weekPayments [data-close]');await phone.click('#yesWeek');await phone.waitForSelector('#summaryView');
+   await phone.click('#pairTools summary');
+   await phone.selectOption('#pairEnd','2026-11-22');
+   await phone.click('#pairPreview');
+   assert.match(await phone.textContent('#confirmWeek'),/Только Wildberries и Ozon/);
+   await phone.click('#yesWeek');await phone.waitForSelector('#summaryView');
    assert.equal(current.revision,3);
+   const remaining=await load(390);
+   assert.equal((await remaining.textContent('#cashOverview strong')).replace(/\s/g,''),'77,60₸');
+   await remaining.click(weeks);
+   assert.match(await remaining.textContent('#weekPayments'),/остался Kaspi/);
+   assert.ok(!await remaining.isVisible('#pairTools'));
+   await remaining.click('#weekPayments [data-close]');
+   await remaining.waitForSelector('#weekDialog[open]');
+   assert.match(await remaining.textContent('#confirmWeek'),/только Kaspi/);
+   await remaining.click('#yesWeek');await remaining.waitForSelector('#summaryView');
+   assert.equal(current.revision,4);
    gate=build();
    const reopened=await load(390);
    assert.equal((await reopened.textContent('#cashOverview strong')).replace(/\s/g,''),'0,00₸');
@@ -73,7 +87,7 @@ assert zipfile.ZipFile(f).testzip() is None
 b=openpyxl.load_workbook(f,read_only=True)
 assert len(b.worksheets)==5
 assert b['Обзор']['B4'].value==0 and b['Недели']['H4'].value==25.5
-assert b['Расчёты']['C4'].value==556.5 and b['Недели']['B4'].value=='Закрыто'`,tmp+'/result.xlsx']);
+assert b['Расчёты']['C4'].value==478.9 and b['Расчёты']['C5'].value==77.6 and b['Расчёты']['F4'].value=='WB и Ozon' and b['Недели']['B4'].value=='Закрыто'`,tmp+'/result.xlsx']);
    console.log('OK · encrypted login, cross-device expenses, stale lock, payout, rebuild, Excel, HTML, backup');
  }finally{await browser.close();fs.rmSync(tmp,{recursive:true,force:true})}
 })().catch(e=>{console.error(e.message.slice(0,500));process.exitCode=1});

@@ -68,6 +68,7 @@ function allocate353(weeks,total,through){
   distribute(eligible,rest);
   return rest;
 }
+const kaspiOnly=w=>w.installments?.at(-1)?.scope==='wb-oz'&&!w.payment;
 function weeklySummary(b){
   const weeks=b.weekly.map(weeklyRow),open=weeks.filter(w=>!w.payment);
   const opening=sumBy(b.warehouseOpening?.amounts??[],v=>v);
@@ -82,10 +83,10 @@ function weeklySummary(b){
     w.left=w.payment?0:w.remaining;
     // A late transfer contributes only the additional cash and incremental tax.
     const wb=prior?.wbBank!=null?0:w.wbBank,oz=prior?.ozBank!=null?0:w.ozBank;
-    const kaspi=prior?0:w.kaspi,bank=(wb??0)+(oz??0)+kaspi;
+    const kaspi=prior&&!kaspiOnly(w)?0:w.kaspi,bank=(wb??0)+(oz??0)+kaspi;
     w.outstanding={...w,wb:prior?.wbBank!=null?0:w.wb,oz:prior?.ozBank!=null?0:w.oz,
       wbBank:wb,ozBank:oz,kaspi,bank,
-      tax:w.tax-weeklyTax(w.bank-bank),ads:prior?0:w.ads,other:prior?0:w.other,used353:prior?0:w.used353};
+      tax:w.tax-weeklyTax(w.bank-bank),ads:prior?0:w.ads,other:prior?0:w.other,used353:prior&&!kaspiOnly(w)?0:w.used353};
     w.outstanding.accrual=w.outstanding.wb+w.outstanding.oz+kaspi;
   }
   const actual=sumBy(weeks,w=>w.actual)-paid,settled=sumBy(weeks,w=>w.settled);
@@ -113,14 +114,47 @@ function closeWeek(b,start,at){
     w.payment={at,amount:w.partner,snapshot:JSON.stringify({...w,payment:null})};
   }
 }
+// Record an already paid pair of channels through a week end. Never alter receipts.
+function settlePair(b,through,at){
+  const s=weeklySummary(verify(b));
+  const rows=s.weeks.filter(w=>w.end<=through&&!w.payment&&!kaspiOnly(w));
+  if(!rows.length||!rows.some(w=>w.end===through))throw Error('Нет новых недель');
+  let gross=0,tax=0,costs=0,paid=0;
+  for(const row of rows){
+    if(row.installments||row.wbBank===null||row.ozBank===null||row.kaspi<0)
+      throw Error('Проверьте поступления и предыдущие расчёты за '+title(row));
+    const base=row.wbBank+row.ozBank,charge=weeklyTax(base),expenses=row.ads+row.other;
+    const amount=base-charge-expenses;
+    if(amount<=0||amount>row.left||(!row.kaspi&&row.used353))
+      throw Error('Проверьте остаток за '+title(row));
+    const w=b.weekly.find(x=>x.start===row.start);
+    const zhanna=split60(paid+amount)-split60(paid);
+    // Freeze allocation of 353 here, deduct only when Kaspi is settled.
+    w.installments=[{scope:'wb-oz',at,amount,zhanna,kanshai:amount-zhanna,warehouse:row.used353,
+      wbBank:w.wbBank,ozBank:w.ozBank,kaspi:0,ads:w.ads,other:w.other}];
+    if(!row.kaspi){
+      w.partner=amount;
+      w.payment={at,amount,snapshot:JSON.stringify({...w,payment:null})};
+    }
+    gross+=base;tax+=charge;costs+=expenses;paid+=amount;
+  }
+  const after=weeklySummary(verify(b));
+  if(s.balance-after.balance!==paid||s.pending!==after.pending||after.balance<0||
+     s.weeks.some((r,i)=>r.used353!==after.weeks[i].used353))
+    throw Error('Проверьте доступный остаток и оплату 353');
+  return {rows,gross,tax,costs,paid,after};
+}
 function verifyInstallments(w){
   if(w.installments===undefined)return;
   if(!Array.isArray(w.installments)||!w.installments.length||w.installments.length>3)throw Error('Расчёты');
   let paid=0,previous;
   for(const p of w.installments){
+    const pair=p.scope==='wb-oz';
+    if((p.scope!==undefined&&!pair)||pair&&(previous||p.wbBank==null||p.ozBank==null||weeklyRow(w).kaspi<0))
+      throw Error('Неверные площадки расчёта');
     if(!cents(p.amount)||!p.amount||!cents(p.zhanna)||!cents(p.kanshai)||!cents(p.warehouse)||
        p.zhanna+p.kanshai!==p.amount||Math.abs(p.zhanna-split60(p.amount))>1||
-       p.ads!==w.ads||p.other!==w.other||p.kaspi!==weeklyRow(w).kaspi||
+       p.ads!==w.ads||p.other!==w.other||p.kaspi!==(pair?0:weeklyRow(w).kaspi)||
        p.warehouse!==w.installments[0].warehouse||new Date(p.at).toISOString()!==p.at)
       throw Error('Изменена сумма расчёта');
     for(const k of ['wbBank','ozBank']){
@@ -128,12 +162,13 @@ function verifyInstallments(w){
     }
     paid+=p.amount;
     const bank=(p.wbBank??0)+(p.ozBank??0)+p.kaspi;
-    if(paid!==bank-weeklyTax(bank)-p.ads-p.other-p.warehouse)throw Error('Повторный расчёт');
+    if(paid!==bank-weeklyTax(bank)-p.ads-p.other-(pair?0:p.warehouse))throw Error('Повторный расчёт');
     previous=p;
   }
+  if(previous.scope==='wb-oz'&&!!w.payment!==(weeklyRow(w).kaspi===0))throw Error('Проверьте статус Kaspi');
   if(w.payment&&(paid!==w.partner||previous.at!==w.payment.at||weeklyRow(w).pending||
      previous.wbBank!==w.wbBank||previous.ozBank!==w.ozBank))throw Error('Неверный итог закрытия');
-  if(!w.payment&&previous.wbBank!==null&&previous.ozBank!==null)throw Error('Утрачена отметка');
+  if(!w.payment&&previous.scope!=='wb-oz'&&previous.wbBank!==null&&previous.ozBank!==null)throw Error('Утрачена отметка');
 }
 function checkWeeks(b){
   if(!Number.isSafeInteger(b.revision)||b.revision<1||!valid(b.bankThrough)||!Array.isArray(b.weekly)||!b.weekly.length||!Array.isArray(b.warehouse)||!b.warehouse.length)throw Error();
@@ -214,7 +249,7 @@ function parseCost(raw){
   const [whole,frac='']=s.split('.');
   return Number(whole)*100+Number(frac.padEnd(2,'0'));
 }
-if(typeof module!=='undefined'&&module.exports){module.exports={verify,compute,parseCost,weeklySummary,closeWeek};return}
+if(typeof module!=='undefined'&&module.exports){module.exports={verify,compute,parseCost,weeklySummary,closeWeek,settlePair};return}
 let file=null,book=null,raw='',index=0,dirty=false,writing=false,stale=false,invalid=false;
 const current=()=>book.reports?.[index];
 const editable=()=>!!file&&!stale&&!isWeekly(book)&&!current().payment;
@@ -298,8 +333,8 @@ function actions(w){
   if(w.payment)return '<span class="ok">✓ Рассчитались</span><small class="week-date">'+new Date(w.payment.at).toLocaleDateString('ru-RU',{timeZone:'Asia/Almaty'})+'</small>';
   const costs=lockedCosts(w)?'':'<button data-cost="'+w.start+'">Расходы</button> ';
   const ready=w.payable>0&&w.payable===w.remaining;
-  const status=ready?'Рассчитался':w.pending&&!w.left?'Ждём выплату':'Нет к выплате';
-  return costs+'<button class="primary" data-close="'+w.start+'" '+(ready?'':'disabled')+'>'+status+'</button>';
+  const status=ready?(kaspiOnly(w)?'Рассчитался за Kaspi':'Рассчитался'):w.pending&&!w.left?'Ждём выплату':'Нет к выплате';
+  return (kaspiOnly(w)?'<small class="ok">✓ WB и Ozon · остался Kaspi</small> ':'')+costs+'<button class="primary" data-close="'+w.start+'" '+(ready?'':'disabled')+'>'+status+'</button>';
 }
 function overviewCards(s){
   return stat('Осталось распределить',s.due,'Получено за вычетом расходов и расчётов',true)+
@@ -315,7 +350,10 @@ function renderSummary(s,full,mismatch){
   el('withPending').textContent=invalid?'':'Ожидаемые деньги учитываются только после сверки с банком.';
   el('warehouseLink').textContent=(s.unpaid>=0?'Долг 353 · ':'Аванс 353 · ')+money(Math.abs(s.unpaid))+' ₸'+(mismatch?' · сверить →':' →');
   el('splitOverview').innerHTML='<span>Уже распределено<b>'+money(s.settled)+' ₸</b></span>';
-  el('partnerProgress').textContent='Закрыто '+(s.weeks.length-s.open.length)+' из '+s.weeks.length+' нед. · закрытые суммы исключены из остатка';
+  const pair=s.weeks.filter(w=>w.installments?.[0]?.scope==='wb-oz');
+  const last=pair.at(-1);
+  const pairStatus=last?'✓ WB и Ozon по '+stamp(last.end)+' включительно · '+s.weeks.filter(kaspiOnly).length+' нед. только Kaspi. ':'';
+  el('partnerProgress').textContent=pairStatus+'Закрыто '+(s.weeks.length-s.open.length)+' из '+s.weeks.length+' нед. · закрытые суммы исключены из остатка';
   if(!full)return;
   markets('marketOverview',s.outstanding);
   const max=Math.max(1,...s.outstanding.map(w=>(w.wbBank??0)+(w.ozBank??0)+Math.max(0,w.kaspi)));
@@ -350,7 +388,7 @@ function renderDetail(s,full){
     item('Прочие',-w.other)+item('Оплачено 353 · доля недели',-w.used353)+item('Уже распределено',-w.settled)+item('Остаток недели',w.left);
   el('oneSplit').innerHTML=w.payment?'':splitHTML(w);
   el('oneActions').innerHTML=actions(w);
-  el('oneHistory').innerHTML=(w.installments??[]).map(p=>'<p>✓ '+new Date(p.at).toLocaleDateString('ru-RU',{timeZone:'Asia/Almaty'})+
+  el('oneHistory').innerHTML=(w.installments??[]).map(p=>'<p>✓ '+(p.scope==='wb-oz'?'WB и Ozon · ':w.installments[0].scope==='wb-oz'?'Kaspi · ':'')+new Date(p.at).toLocaleDateString('ru-RU',{timeZone:'Asia/Almaty'})+
     ' · Жанна '+money(p.zhanna)+' ₸ · Каншай '+money(p.kanshai)+' ₸</p>').join('');
   el('oneStatus').textContent=(w.payment?'✓ Неделя закрыта. ':w.pending?'Ждём ещё '+money(w.pending)+' ₸ до налога. ':'')+
     'Начислено 353 за неделю '+money(w.ff)+' ₸. В долях учтены только оплаченные услуги.';
@@ -366,6 +404,10 @@ function renderWeekly(full){
   el('onlyOpen').setAttribute('aria-pressed',String(onlyOpen));
   el('onlyOpen').textContent=onlyOpen?'Показать и закрытые':'Только незакрытые';
   el('onlyOpen').disabled=writing||dirty;
+  const canPair=s.weeks.filter(w=>!w.payment&&!w.installments&&w.wbBank!=null&&w.ozBank!=null);
+  el('pairTools').hidden=!writable||!canPair.length;
+  if(full)el('pairEnd').replaceChildren(new Option('Выберите воскресенье',''),...canPair.map(w=>new Option(stamp(w.end),w.end)));
+  el('pairEnd').disabled=el('pairPreview').disabled=busy||dirty;
   el('weeklyHelp').textContent=writable?'Нажмите «Расходы», введите суммы и сохраните. После выплаты обеих долей нажмите «Рассчитался».':
     'При первом нажатии «Расходы» или «Рассчитался» выберите «Журнал Ecovelle.json» и разрешите запись в Chrome.';
   el('allocationNote').textContent='Учтённые переводы 353 распределяются пропорционально поступлениям Kaspi. Начисления до оплаты не вычитаются. Суммы долей округляются до тиына с сохранением общего итога.';
@@ -375,7 +417,8 @@ function renderWeekly(full){
       const span=mm(w.start)+' – '+mm(w.end);
       const r=w.payment?w:w.outstanding;
       return {paid:!!w.payment,values:['<button class="jump" data-week="'+w.start+'">'+span+'</button>',
-        marketCell(r.wbBank,r.wb),marketCell(r.ozBank,r.oz),marketCell(r.kaspi,r.kaspi),
+        kaspiOnly(w)?'<span class="ok">✓ Выплачено</span>':marketCell(r.wbBank,r.wb),
+        kaspiOnly(w)?'<span class="ok">✓ Выплачено</span>':marketCell(r.ozBank,r.oz),marketCell(r.kaspi,r.kaspi),
         marketCell(r.bank,r.accrual),money(r.tax),money(r.ads),money(r.other),money(r.used353),
         '<b>'+money(w.left)+'</b>',money(w.zhanna),money(w.kanshai),actions(w)]};
     });
@@ -444,7 +487,7 @@ function readWeeklyInputs(){
 }
 function weekCSV(){
   const s=weeklySummary(book);
-  const rows=s.weeks.map(w=>[w.start,w.end,w.wb,w.wbBank,w.oz,w.ozBank,w.kaspi,w.accrual,w.bank,w.ff,w.ads,w.other,w.tax,w.actual,w.result,w.used353,w.settled,w.left,w.zhanna,w.kanshai,w.payment?'Да':w.installments?'Частично':'Нет',w.payment?.at||'']);
+  const rows=s.weeks.map(w=>[w.start,w.end,w.wb,w.wbBank,w.oz,w.ozBank,w.kaspi,w.accrual,w.bank,w.ff,w.ads,w.other,w.tax,w.actual,w.result,w.used353,w.settled,w.left,w.zhanna,w.kanshai,w.payment?'Да':kaspiOnly(w)?'Оплачены WB и Ozon':w.installments?'Частично':'Нет',w.payment?.at||'']);
   return [['Начало','Конец','WB','WB банк','Ozon','Ozon банк','Kaspi нетто','Итого начислено','Итого по банку','353 начислено (справочно)','Реклама','Прочие','3% банк','По банку до переводов 353','По начислениям до переводов 353','Оплачено 353','Распределено','Остаток','Жанна 60%','Каншай 40%','Расчёт закрыт','Отметка UTC'],...rows.map(row=>row.map(v=>typeof v==='number'?(v/100).toFixed(2).replace('.',','):v??'')),[],
     ['Начислено 353',money(s.fees)],['Фактически оплачено 353',money(s.paid)],
     ['Осталось оплатить 353 (справочно)',money(s.unpaid)],
@@ -573,7 +616,8 @@ async function persist(paid,start){
     await withLock(async()=>{
       if(!await fresh())return;
       const copy=structuredClone(book),r=copy.reports?.[index];
-      if(paid&&weekly)closeWeek(copy,start,new Date().toISOString());
+      if(paid&&weekly&&start?.through)settlePair(copy,start.through,new Date().toISOString());
+      else if(paid&&weekly)closeWeek(copy,start,new Date().toISOString());
       else if(paid)r.payment={at:new Date().toISOString(),amount:compute(r).total.result,snapshot:JSON.stringify(r.weeks)};
       copy.revision++;
       const text=JSON.stringify(verify(copy),null,2);
@@ -660,7 +704,7 @@ async function weekAction(start,costs){
   if(!w.payable||w.payable!==w.remaining){actionMessage('Нет доступной суммы для полного расчёта. Проверьте расходы.');return}
   closing=start;
   const r=w.outstanding;
-  el('confirmWeek').textContent=title(w)+(w.installments?' · доплата по новым поступлениям':'');
+  el('confirmWeek').textContent=title(w)+(kaspiOnly(w)?' · только Kaspi':w.installments?' · доплата по новым поступлениям':'');
   el('confirmMarkets').innerHTML=[['Wildberries',r.wbBank],['Ozon',r.ozBank],['Kaspi',r.kaspi],['Итого поступило',r.bank],
     ['Налог 3%',-r.tax],['Реклама',-r.ads],['Прочие расходы',-r.other],['Услуги 353 · оплачено',-r.used353],['Распределено за этот расчёт',w.payable]]
     .map(([k,v])=>v===null?'<div class="item"><span>'+k+'</span><b>Ожидается</b></div>':item(k,v)).join('')+
@@ -692,7 +736,20 @@ el('expenseForm').onsubmit=async e=>{
   Object.assign(w,costs);dirty=true;
   await persist(false);
 };
-el('noWeek').onclick=()=>el('weekDialog').close();
+el('pairPreview').onclick=()=>{
+  const through=el('pairEnd').value;
+  if(!through||!weekWrite()||dirty||writing||invalid)return actionMessage('Выберите последнюю неделю расчёта.');
+  try{
+    const {rows,gross,tax,costs,paid,after}=settlePair(structuredClone(book),through,new Date().toISOString());
+    el('confirmWeek').textContent='Только Wildberries и Ozon · '+stamp(rows[0].start)+' – '+stamp(through)+' включительно · недель '+rows.length;
+    el('confirmMarkets').innerHTML=item('Wildberries',sumBy(rows,w=>w.wbBank))+item('Ozon',sumBy(rows,w=>w.ozBank))+
+      item('Поступило по банку',gross)+item('Налог 3%',-tax)+item('Реклама и прочие',-costs)+
+      item('Уже выплачено партнёрам',paid)+item('Останется распределить',after.due);
+    el('settleNote').textContent='Kaspi остаётся открытым. Оплата 353 учтена в остатке Kaspi. Подтвердите только уже выполненные расчёты. Переводов денег не будет.';
+    closing={through};el('weekDialog').showModal();
+  }catch(e){actionMessage(e.message)}
+};
+el('noWeek').onclick=()=>{closing=null;el('weekDialog').close()};
 el('yesWeek').onclick=()=>{
   if(!closing||!el('weekDialog').open)return;
   const start=closing;closing=null;el('weekDialog').close();persist(true,start);
