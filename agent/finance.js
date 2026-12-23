@@ -739,7 +739,9 @@ el('fcsv').onclick=async()=>{
 };
 // WEEKLY_IMPORT
 const sessionProof='__UTRO_SESSION__';
-const cloud=/^[a-f0-9]{64}$/.test(sessionProof)?financeStore(sessionProof,'__UTRO_PRIVATE__','__UTRO_PUBLIC__'):null;
+const privateOrigin='https://utro-ecovelle-sync.orazbaev-zafar.chatgpt.site';
+const needsPrivate=location.origin==='https://ecovelle.github.io'&&/^[a-f0-9]{64}$/.test(sessionProof);
+const cloud=location.origin===privateOrigin&&/^[a-f0-9]{64}$/.test(sessionProof)?financeStore(sessionProof,'__UTRO_PRIVATE__','__UTRO_PUBLIC__'):null;
 let syncing=false;
 const busyFinance=()=>writing||dirty||el('expenseDialog').open||el('weekDialog').open;
 async function reloadCloud(force=false){
@@ -791,6 +793,7 @@ el('deltaFile').onchange=async e=>{
 
 function route(){
   const on=location.hash==='#finance'||!el('sales');
+  if(needsPrivate&&on){location.replace(privateOrigin+'/#finance');return}
   document.body.classList.toggle('finance-open',on);
   el('finance').hidden=!on;
   if(el('sales')){
@@ -809,6 +812,10 @@ window.addEventListener('beforeunload',e=>{if(dirty||writing){e.preventDefault()
 window.addEventListener('focus',()=>{if(cloud)reloadCloud();else if(file&&!writing)fresh()});
 window.addEventListener('pageshow',()=>{if(cloud)reloadCloud();else if(file&&!writing)fresh()});
 window.financeBusy=busyFinance;
+if(needsPrivate){
+  el('finLink').href=privateOrigin+'/#finance';
+  el('finLink').querySelector('span').textContent='Общий журнал · доступ владельца через ChatGPT';
+}
 if(cloud){
   el('attach').hidden=true;el('emptyLedger').hidden=true;el('fcsv').textContent='CSV';
   el('syncBook').hidden=false;
@@ -820,7 +827,7 @@ if(el('snapshot')){
   try{load(el('snapshot').textContent,null)}
   catch{msg('Снимок устарел или недоступен. Откройте «Журнал Ecovelle.json», чтобы увидеть актуальный остаток.',true)}
 }
-if(!cloud)handleDB().then(async h=>{
+if(!cloud&&!needsPrivate)handleDB().then(async h=>{
   if(h&&!file)rememberedHandle=h;
   if(h&&!file&&(await h.queryPermission({mode:'readwrite'}))==='granted'&&!file){
     const text=await read(h);

@@ -32,7 +32,7 @@ function financeStore(session,privateDER,publicDER){
    if(record){headers['Content-Type']='application/json';headers['If-Match']='"'+(record.revision-1)+'"'}
    const ctrl=new AbortController(),timer=setTimeout(()=>ctrl.abort(),18000);
    try{
-     const res=await fetch(api,{method,headers,cache:'no-store',credentials:'omit',redirect:'error',referrerPolicy:'no-referrer',body:record?JSON.stringify(record):undefined,signal:ctrl.signal});
+     const res=await fetch(api,{method,headers,cache:'no-store',credentials:'same-origin',redirect:'error',referrerPolicy:'no-referrer',body:record?JSON.stringify(record):undefined,signal:ctrl.signal});
      if(!res.ok)throw Error('sync-'+res.status);
      return await res.json();
    }finally{clearTimeout(timer)}

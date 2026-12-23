@@ -5,7 +5,7 @@ const {createHash,randomBytes}=require('node:crypto');
 (async()=>{
  const tmp=fs.mkdtempSync(path.resolve('preview','qa-')),pw=randomBytes(24).toString('hex');
  const py=process.env.PYTHON||'python3';
- const sales='https://ecovelle.github.io/utro/',api='https://utro-ecovelle-sync.orazbaev-zafar.chatgpt.site/api/ledger';
+ const sales='https://utro-ecovelle-sync.orazbaev-zafar.chatgpt.site/',api='https://utro-ecovelle-sync.orazbaev-zafar.chatgpt.site/api/ledger';
  const browser=await chromium.launch({executablePath:process.env.CHROME_PATH||'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',headless:true});
  try{
    const build=()=>{
