@@ -28,7 +28,164 @@ function compute(report) {
   for(const k of [...fields,'kaspi','payout','ff','tax','result']) total[k]=rows.reduce((a,w)=>a+w[k],0);
   return {rows,total};
 }
+const isWeekly = b => b?.format==='ecovelle-ledger-2';
+const sumBy=(list,fn)=>list.reduce((total,row)=>total+fn(row),0);
+const cents=v=>Number.isSafeInteger(v)&&v>=0&&v<=1e12;
+const weeklyTax=base=>Math.floor((Math.max(0,base)*3+50)/100);
+function weeklyRow(w){
+  const kaspi=w.sales-w.fees-w.delivery-w.refunds;
+  const accrual=w.wb+w.oz+kaspi;
+  const bank=(w.wbBank??0)+(w.ozBank??0)+kaspi;
+  // Warehouse invoices are informational. Deduct confirmed transfers once, at period level.
+  const costs=w.ads+w.other;
+  const pending=(w.wbBank===null?w.wb:0)+(w.ozBank===null?w.oz:0);
+  return {...w,kaspi,accrual,bank,pending,tax:weeklyTax(bank),
+    actual:bank-weeklyTax(bank)-costs,result:accrual-weeklyTax(accrual)-costs};
+}
+const split60=v=>Math.round(Math.max(0,v)*3/5);
+const lockedCosts=w=>!!(w.payment||w.installments?.length);
+// Distribute a pooled payment in integer tiyn. Already settled amounts stay frozen.
+function allocate353(weeks,total,through){
+  for(const w of weeks)w.used353=w.installments?.[0]?.warehouse??0;
+  let rest=total-sumBy(weeks,w=>w.used353);
+  if(rest<0)throw Error('Переводы 353 меньше уже учтённых сумм');
+  const eligible=weeks.filter(w=>!lockedCosts(w));
+  const distribute=(list,amount)=>{
+    const base=sumBy(list,w=>Math.max(w.kaspi,0));
+    if(!base||!amount)return;
+    let accum=0,last=0;
+    for(const w of list){
+      accum+=Math.max(w.kaspi,0);
+      const part=Number((BigInt(accum)*BigInt(amount)+BigInt(Math.floor(base/2)))/BigInt(base));
+      w.used353+=part-last;last=part;
+    }
+    rest-=last;
+  };
+  if(through){
+    const initial=weeks.filter(w=>w.end<=through.date);
+    distribute(initial.filter(w=>!lockedCosts(w)),Math.min(rest,Math.max(0,through.amount-sumBy(initial,w=>w.used353))));
+  }
+  distribute(eligible,rest);
+  return rest;
+}
+function weeklySummary(b){
+  const weeks=b.weekly.map(weeklyRow),open=weeks.filter(w=>!w.payment);
+  const opening=sumBy(b.warehouseOpening?.amounts??[],v=>v);
+  const cutoff=b.weekly.at(-1).end;
+  const paid=opening+sumBy(b.warehouse,m=>m.month<=cutoff.slice(0,7)?m.paid:0);
+  const fees=sumBy(weeks,w=>w.ff);
+  const unassigned=allocate353(weeks,paid,opening?{date:b.warehouseOpening.through,amount:opening}:null);
+  for(const w of weeks){
+    const prior=w.installments?.at(-1);
+    w.settled=w.installments?sumBy(w.installments,p=>p.amount):w.payment?w.actual:0;
+    w.remaining=w.actual-w.used353-w.settled;
+    w.left=w.payment?0:w.remaining;
+    // A late transfer contributes only the additional cash and incremental tax.
+    const wb=prior?.wbBank!=null?0:w.wbBank,oz=prior?.ozBank!=null?0:w.ozBank;
+    const kaspi=prior?0:w.kaspi,bank=(wb??0)+(oz??0)+kaspi;
+    w.outstanding={...w,wb:prior?.wbBank!=null?0:w.wb,oz:prior?.ozBank!=null?0:w.oz,
+      wbBank:wb,ozBank:oz,kaspi,bank,
+      tax:w.tax-weeklyTax(w.bank-bank),ads:prior?0:w.ads,other:prior?0:w.other,used353:prior?0:w.used353};
+    w.outstanding.accrual=w.outstanding.wb+w.outstanding.oz+kaspi;
+  }
+  const actual=sumBy(weeks,w=>w.actual)-paid,settled=sumBy(weeks,w=>w.settled);
+  const outstanding=open.map(w=>w.outstanding);
+  const balance=actual-settled,due=Math.max(0,balance),zhanna=split60(due);
+  let available=due,assigned=0;
+  for(const w of weeks){
+    w.payable=Math.min(available,Math.max(0,w.left));
+    w.zhanna=split60(assigned+w.payable)-split60(assigned);
+    w.kanshai=w.payable-w.zhanna;
+    assigned+=w.payable;available-=w.payable;
+  }
+  return {weeks,open,outstanding,opening,paid,fees,unassigned,kaspi:sumBy(weeks,w=>w.kaspi),
+    actual,result:sumBy(weeks,w=>w.result)-paid,unpaid:fees-paid,
+    pending:sumBy(weeks,w=>w.pending),balance,settled,due,zhanna,kanshai:due-zhanna};
+}
+function closeWeek(b,start,at){
+  const w=b.weekly.find(w=>w.start===start),row=weeklySummary(b).weeks.find(w=>w.start===start);
+  if(!w||w.payment||row.payable<=0||row.payable!==row.remaining)throw Error('Нет доступной суммы для расчёта');
+  const amount=row.payable;
+  (w.installments??=[]).push({at,amount,zhanna:row.zhanna,kanshai:row.kanshai,warehouse:row.used353,
+    wbBank:w.wbBank,ozBank:w.ozBank,kaspi:row.kaspi,ads:w.ads,other:w.other});
+  if(!row.pending){
+    w.partner=sumBy(w.installments,p=>p.amount);
+    w.payment={at,amount:w.partner,snapshot:JSON.stringify({...w,payment:null})};
+  }
+}
+function verifyInstallments(w){
+  if(w.installments===undefined)return;
+  if(!Array.isArray(w.installments)||!w.installments.length||w.installments.length>3)throw Error('Расчёты');
+  let paid=0,previous;
+  for(const p of w.installments){
+    if(!cents(p.amount)||!p.amount||!cents(p.zhanna)||!cents(p.kanshai)||!cents(p.warehouse)||
+       p.zhanna+p.kanshai!==p.amount||Math.abs(p.zhanna-split60(p.amount))>1||
+       p.ads!==w.ads||p.other!==w.other||p.kaspi!==weeklyRow(w).kaspi||
+       p.warehouse!==w.installments[0].warehouse||new Date(p.at).toISOString()!==p.at)
+      throw Error('Изменена сумма расчёта');
+    for(const k of ['wbBank','ozBank']){
+      if(p[k]!==null&&p[k]!==w[k]||previous?.[k]!=null&&p[k]!==previous[k])throw Error('Изменена выплата');
+    }
+    paid+=p.amount;
+    const bank=(p.wbBank??0)+(p.ozBank??0)+p.kaspi;
+    if(paid!==bank-weeklyTax(bank)-p.ads-p.other-p.warehouse)throw Error('Повторный расчёт');
+    previous=p;
+  }
+  if(w.payment&&(paid!==w.partner||previous.at!==w.payment.at||weeklyRow(w).pending||
+     previous.wbBank!==w.wbBank||previous.ozBank!==w.ozBank))throw Error('Неверный итог закрытия');
+  if(!w.payment&&previous.wbBank!==null&&previous.ozBank!==null)throw Error('Утрачена отметка');
+}
+function checkWeeks(b){
+  if(!Number.isSafeInteger(b.revision)||b.revision<1||!valid(b.bankThrough)||!Array.isArray(b.weekly)||!b.weekly.length||!Array.isArray(b.warehouse)||!b.warehouse.length)throw Error();
+  let cursor=b.weekly[0].start;
+  const documents=new Set();
+  for(const w of b.weekly){
+    if(w.start!==cursor||!valid(w.start)||!valid(w.end)||new Date(w.start).getUTCDay()!==1||
+       Date.parse(w.end)-Date.parse(w.start)!==6*86400000||w.end>b.bankThrough)throw Error('Неверные даты');
+    cursor=next(w.end);
+    for(const key of ['wb','oz','sales','fees','delivery','refunds','ff','ads','other'])if(!cents(w[key]))throw Error(key);
+    if(w.partner!==null&&!cents(w.partner))throw Error('Сумма партнёрам');
+    for(const k of ['wb','oz']){
+      const value=w[k+'Bank'],dates=w[k+'Dates'];
+      if(!Array.isArray(dates)||dates.some(d=>!valid(d)||d>b.bankThrough||d<w.start)||
+         (value===null?dates.length!==0:!cents(value)||(value>0&&!dates.length)))throw Error('Платёж');
+    }
+    if(w.wbDocs!==undefined){
+      if(!Array.isArray(w.wbDocs)||w.wbDocs.length!==w.wbDates.length)throw Error('Документы WB');
+      for(const id of w.wbDocs){
+        if(typeof id!=='string'||!id.trim()||documents.has('wb:'+id))throw Error('Повтор документа WB');
+        documents.add('wb:'+id);
+      }
+    }
+    if(!Array.isArray(w.docs)||w.docs.length!==w.ozDates.length)throw Error('Документы');
+    for(const id of w.docs){
+      if(typeof id!=='string'||!/^\d+$/.test(id)||documents.has(id))throw Error('Повтор документа');
+      documents.add(id);
+    }
+    verifyInstallments(w);
+    if(w.payment!==null&&(w.payment.amount!==w.partner||
+      new Date(w.payment.at).toISOString()!==w.payment.at||w.payment.snapshot!==JSON.stringify({...w,payment:null})))throw Error('Изменена закрытая неделя');
+  }
+  if(b.warehouseOpening!==undefined){
+    const initial=b.warehouseOpening;
+    if(!valid(initial.through)||!b.weekly.some(w=>w.end===initial.through)||
+       !Array.isArray(initial.amounts)||!initial.amounts.length||
+       !initial.amounts.every(v=>cents(v)&&v>0))throw Error('Проверьте оплату 353 за период');
+  }
+  const months=new Set();
+  for(const x of b.warehouse){
+    if(!valid(x.through)||!valid(x.month+'-01')||x.through.slice(0,7)!==x.month||months.has(x.month)||
+      ![x.total,x.recorded,x.paid,x.inPeriod].every(cents)||x.inPeriod>x.total)throw Error('Услуги 353');
+    if(b.warehouseOpening&&x.through<=b.warehouseOpening.through&&x.paid!==0)throw Error('Повторная оплата 353');
+    months.add(x.month);
+  }
+  if(sumBy(b.warehouse,x=>x.inPeriod)!==sumBy(b.weekly,w=>w.ff))throw Error('Не сошлись начисления 353');
+  weeklySummary(b);
+  return b;
+}
+
 function verify(book) {
+  if(isWeekly(book))return checkWeeks(book);
   if(book.format!=='ecovelle-ledger-1'||!Number.isSafeInteger(book.revision)||book.revision<1||
      !Array.isArray(book.reports)||!book.reports.length) throw Error();
   let expected;
@@ -57,10 +214,10 @@ function parseCost(raw){
   const [whole,frac='']=s.split('.');
   return Number(whole)*100+Number(frac.padEnd(2,'0'));
 }
-if(typeof module!=='undefined'&&module.exports){module.exports={verify,compute,parseCost};return}
+if(typeof module!=='undefined'&&module.exports){module.exports={verify,compute,parseCost,weeklySummary,closeWeek};return}
 let file=null,book=null,raw='',index=0,dirty=false,writing=false,stale=false,invalid=false;
-const current=()=>book.reports[index];
-const editable=()=>!!file&&!stale&&!current().payment;
+const current=()=>book.reports?.[index];
+const editable=()=>!!file&&!stale&&!isWeekly(book)&&!current().payment;
 function msg(text,bad=false){
   const p=document.createElement('p');p.textContent=text;if(bad)p.className='error';
   el('fmessage').replaceChildren(p);
@@ -72,7 +229,231 @@ function charge(k,i,w){
 }
 function item(label,value){return '<div class="item"><span>'+label+'</span><b>'+money(value)+' ₸</b></div>'}
 function stat(label,n,sub,hero=false){return '<div class="stat '+(hero?'hero':'')+'">'+label+'<strong>'+money(n)+' ₸</strong><p>'+sub+'</p></div>'}
+let onlyOpen=true,closing=null;
+const weekWrite=()=>!!file&&!stale&&isWeekly(book);
+const amountCell=(k,i,v,label,enabled)=>enabled?
+  '<input type="text" inputmode="decimal" data-idx="'+i+'" data-field="'+k+'" aria-label="'+label+'" value="'+(v===null?'':money(v))+'" placeholder="—">':
+  v===null?'—':money(v);
+function grid(target,headers,rows){
+  const head=headers.split('|');
+  el(target).innerHTML='<thead><tr>'+head.map(x=>'<th>'+x+'</th>').join('')+'</tr></thead><tbody>'+
+    rows.map(({values,paid})=>'<tr'+(paid?' class="closed-week"':'')+'>'+values.map((v,i)=>'<td data-label="'+head[i]+'">'+v+'</td>').join('')+'</tr>').join('')+'</tbody>';
+}
+function marketCell(bank,accrued){
+  const actual=bank===null?'<span class="pending">Ожидается</span>':'<b>'+money(bank)+'</b>';
+  return actual+'<small class="week-date">'+money(accrued)+'</small>';
+}
+let selectedWeek='';
+const tabs=Array.from(el('weeklyData').querySelectorAll('[data-view]'));
+function switchView(id){
+  for(const tab of tabs){
+    const active=tab.dataset.view===id;
+    tab.setAttribute('aria-pressed',String(active));
+    el(tab.dataset.view).hidden=!active;
+  }
+}
+function pickWeek(start){
+  if(dirty||writing)return;
+  selectedWeek=start;
+
+  switchView('weeksView');
+  renderWeekly(true);
+  el('weekChoice').scrollIntoView({block:'center'});
+}
+el('weeklyData').addEventListener('click',e=>{
+  const btn=e.target.closest('button');
+  if(!btn||dirty||writing)return;
+  if(btn.dataset.cost||btn.dataset.close)return weekAction(btn.dataset.cost||btn.dataset.close,!!btn.dataset.cost);
+  if(btn.dataset.week)return pickWeek(btn.dataset.week);
+  if(btn.dataset.go==='weeksView'){onlyOpen=true;return pickWeek('')}
+  const id=btn.dataset.view||btn.dataset.go;
+  if(id){switchView(id);el('weeklyDates').scrollIntoView({block:'start'})}
+});
+el('weekChoice').onchange=e=>pickWeek(e.target.value);
+el('showAll').onclick=()=>{onlyOpen=false;pickWeek('')};
+const stepWeek=delta=>{
+  const list=book.weekly,i=list.findIndex(w=>w.start===selectedWeek);
+  pickWeek(list[i<0?list.length-1:i+delta].start);
+};
+el('prevWeek').onclick=()=>stepWeek(-1);
+el('nextWeek').onclick=()=>stepWeek(1);
+function markets(target,weeks){
+  const sum=k=>sumBy(weeks,w=>w[k]??0);
+  const row=(name,a,b,c,total)=>({values:[name,...[a,b,c,total].map(v=>v===null?'—':money(v))]});
+  const matched=k=>weeks.filter(w=>w[k+'Bank']!==null);
+  const received=k=>matched(k).length?sum(k+'Bank'):null;
+  const pending=k=>sumBy(weeks,w=>w[k+'Bank']===null?w[k]:0);
+  const diff=k=>matched(k).length?sumBy(matched(k),w=>w[k+'Bank']-w[k]):null;
+  grid(target,'Показатель|Wildberries|Ozon|Kaspi|Итого',[
+    row('По отчётам',sum('wb'),sum('oz'),sum('kaspi'),sum('accrual')),
+    row('По банку',received('wb'),received('oz'),sum('kaspi'),sum('bank')),
+    row('Ожидается',pending('wb'),pending('oz'),null,sum('pending')),
+    row('Банк − отчёт',diff('wb'),diff('oz'),null,diff('wb')===null&&diff('oz')===null?null:(diff('wb')??0)+(diff('oz')??0))
+  ]);
+}
+function splitHTML(row){
+  return '<span>Жанна · 60%<b>'+money(row.zhanna)+' ₸</b></span><span>Каншай · 40%<b>'+money(row.kanshai)+' ₸</b></span>';
+}
+function actions(w){
+  if(w.payment)return '<span class="ok">✓ Рассчитались</span><small class="week-date">'+new Date(w.payment.at).toLocaleDateString('ru-RU',{timeZone:'Asia/Almaty'})+'</small>';
+  const costs=lockedCosts(w)?'':'<button data-cost="'+w.start+'">Расходы</button> ';
+  const ready=w.payable>0&&w.payable===w.remaining;
+  const status=ready?'Рассчитался':w.pending&&!w.left?'Ждём выплату':'Нет к выплате';
+  return costs+'<button class="primary" data-close="'+w.start+'" '+(ready?'':'disabled')+'>'+status+'</button>';
+}
+function overviewCards(s){
+  return stat('Осталось распределить',s.due,'Получено за вычетом расходов и расчётов',true)+
+    stat('Жанна · 60%',s.zhanna,'К выплате сейчас')+
+    stat('Каншай · 40%',s.kanshai,'К выплате сейчас')+
+    stat('Ждём от площадок',s.pending,'До налога · в доли не входит');
+}
+function renderSummary(s,full,mismatch){
+  const sum=k=>sumBy(s.outstanding,w=>w[k]??0);
+  el('cashOverview').innerHTML=overviewCards(s);
+  el('cashMath').innerHTML=item('Поступило без закрытых расчётов',sum('bank'))+item('Налог 3%',-sum('tax'))+
+    item('Реклама и прочие',-sum('ads')-sum('other'))+item('Оплата 353 в остатке',-sum('used353')-s.unassigned)+item(s.balance<0?'Дефицит':'К распределению',s.balance);
+  el('withPending').textContent=invalid?'':'Ожидаемые деньги учитываются только после сверки с банком.';
+  el('warehouseLink').textContent=(s.unpaid>=0?'Долг 353 · ':'Аванс 353 · ')+money(Math.abs(s.unpaid))+' ₸'+(mismatch?' · сверить →':' →');
+  el('splitOverview').innerHTML='<span>Уже распределено<b>'+money(s.settled)+' ₸</b></span>';
+  el('partnerProgress').textContent='Закрыто '+(s.weeks.length-s.open.length)+' из '+s.weeks.length+' нед. · закрытые суммы исключены из остатка';
+  if(!full)return;
+  markets('marketOverview',s.outstanding);
+  const max=Math.max(1,...s.outstanding.map(w=>(w.wbBank??0)+(w.ozBank??0)+Math.max(0,w.kaspi)));
+  const bar=(k,v)=>v>0?'<i class="dot-'+k+'" style="width:'+100*v/max+'%"></i>':'';
+  el('trend').innerHTML=[...s.outstanding].reverse().map(w=>
+    '<button class="period" data-week="'+w.start+'" aria-label="Детали за '+title(w)+'"><span>'+mm(w.start)+' – '+mm(w.end)+'</span>'+
+    '<span class="bar">'+bar('wb',w.wbBank)+bar('oz',w.ozBank)+bar('k',w.kaspi)+'</span><b>'+money(w.bank)+'</b>'+
+    (w.pending?'<small class="wait">Ждём выплату</small>':'<small>Поступило</small>')+'</button>').join('');
+}
+function renderDetail(s,full){
+  const i=s.weeks.findIndex(w=>w.start===selectedWeek),w=s.weeks[i];
+  if(full){
+    el('weekChoice').replaceChildren(new Option('Все недели',''),...[...s.weeks].reverse().map(r=>new Option(title(r),r.start)));
+    el('weekChoice').value=selectedWeek=w?w.start:'';
+  }
+  const frozen=writing||dirty;
+  el('weekChoice').disabled=frozen;
+  el('prevWeek').disabled=frozen||i===0;
+  el('nextWeek').disabled=frozen||!w||i===s.weeks.length-1;
+  el('showAll').disabled=frozen||(!w&&!onlyOpen);
+  for(const b of el('weeklyData').querySelectorAll('[data-view],[data-week],[data-go]'))b.disabled=frozen;
+  el('weekDetails').hidden=!w;
+  el('weekHint').hidden=!!w&&!frozen;
+  el('weekHint').textContent=frozen?'Сохраните изменения перед переходом.':'Выберите неделю или нажмите на даты в таблице.';
+  if(!w)return;
+  markets('oneMarket',[w]);
+  const dates=(k,label)=>label+' — '+(w[k+'Bank']===null?'ожидается':w[k+'Dates'].map((d,j)=>stamp(d)+(k==='oz'?' № '+w.docs[j]:w.wbDocs?' № '+w.wbDocs[j]:'')).join(', ')||'нет выплат');
+  el('transferInfo').textContent=dates('wb','Wildberries')+' · '+dates('oz','Ozon')+'. Разница только по найденным переводам.';
+  el('oneKaspi').innerHTML=item('Продажи Kaspi',w.sales)+item('Комиссии',-w.fees)+item('Доставка',-w.delivery)+
+    item('Возвраты',-w.refunds)+item('Kaspi после удержаний',w.kaspi);
+  el('oneCash').innerHTML=item('Получено за неделю',w.bank)+item('Налог 3%',-w.tax)+item('Реклама',-w.ads)+
+    item('Прочие',-w.other)+item('Оплачено 353 · доля недели',-w.used353)+item('Уже распределено',-w.settled)+item('Остаток недели',w.left);
+  el('oneSplit').innerHTML=w.payment?'':splitHTML(w);
+  el('oneActions').innerHTML=actions(w);
+  el('oneHistory').innerHTML=(w.installments??[]).map(p=>'<p>✓ '+new Date(p.at).toLocaleDateString('ru-RU',{timeZone:'Asia/Almaty'})+
+    ' · Жанна '+money(p.zhanna)+' ₸ · Каншай '+money(p.kanshai)+' ₸</p>').join('');
+  el('oneStatus').textContent=(w.payment?'✓ Неделя закрыта. ':w.pending?'Ждём ещё '+money(w.pending)+' ₸ до налога. ':'')+
+    'Начислено 353 за неделю '+money(w.ff)+' ₸. В долях учтены только оплаченные услуги.';
+}
+function renderWeekly(full){
+  const s=weeklySummary(book),writable=weekWrite(),last=s.weeks.at(-1);
+  const busy=writing||!writable;
+  if(full&&!s.weeks.some(w=>w.start===selectedWeek))selectedWeek='';
+  const shown=selectedWeek?s.weeks.filter(w=>w.start===selectedWeek):onlyOpen?s.open:s.weeks;
+  el('weeklyDates').textContent=stamp(s.weeks[0].start)+' — '+stamp(last.end)+' · выписка по '+stamp(book.bankThrough);
+  el('weeklyStatus').textContent='Закрыто '+(s.weeks.length-s.open.length)+' из '+s.weeks.length+' недель. Следующая с '+stamp(next(last.end))+'.';
+  el('weeklyTotals').innerHTML=overviewCards(s);
+  el('onlyOpen').setAttribute('aria-pressed',String(onlyOpen));
+  el('onlyOpen').textContent=onlyOpen?'Показать и закрытые':'Только незакрытые';
+  el('onlyOpen').disabled=writing||dirty;
+  el('weeklyHelp').textContent=writable?'Нажмите «Расходы», введите суммы и сохраните. После выплаты обеих долей нажмите «Рассчитался».':
+    'При первом нажатии «Расходы» или «Рассчитался» выберите «Журнал Ecovelle.json» и разрешите запись в Chrome.';
+  el('allocationNote').textContent='Учтённые переводы 353 распределяются пропорционально поступлениям Kaspi. Начисления до оплаты не вычитаются. Суммы долей округляются до тиына с сохранением общего итога.';
+  const month=x=>x.month.slice(5)+'.'+x.month.slice(0,4);
+  if(full){
+    const lines=shown.map(w=>{
+      const span=mm(w.start)+' – '+mm(w.end);
+      const r=w.payment?w:w.outstanding;
+      return {paid:!!w.payment,values:['<button class="jump" data-week="'+w.start+'">'+span+'</button>',
+        marketCell(r.wbBank,r.wb),marketCell(r.ozBank,r.oz),marketCell(r.kaspi,r.kaspi),
+        marketCell(r.bank,r.accrual),money(r.tax),money(r.ads),money(r.other),money(r.used353),
+        '<b>'+money(w.left)+'</b>',money(w.zhanna),money(w.kanshai),actions(w)]};
+    });
+    grid('weekPayments','Неделя|Wildberries|Ozon|Kaspi|Итого|Налог 3%|Реклама|Прочие|353|Остаток|Жанна 60%|Каншай 40%|Расчёт',lines);
+    const initial=book.warehouseOpening;
+    el('ffOpening').hidden=!initial;
+    el('ffOpening').textContent=initial?'По вашим данным по '+stamp(initial.through)+' включительно оплачено '+initial.amounts.map(money).join(' + ')+' = '+money(s.opening)+' ₸ без разбивки по месяцам. Не вносите эти переводы ещё раз.':'';
+    grid('ffMonths','Месяц|Услуги в отчёте|Всего начислено 353|Оплачено в кабинете|'+(initial?'Новые переводы с '+stamp(next(initial.through)):'Ваши переводы'),
+      book.warehouse.map((x,i)=>({values:[month(x)+'<small class="week-date">по '+mm(x.through)+'</small>',money(x.inPeriod),money(x.total),money(x.recorded),
+        initial&&(x.through<=initial.through||last.end<=initial.through)||x.month>last.end.slice(0,7)?'—':amountCell('paid',i,x.paid,'Переведено 353 за '+month(x),writable)]})));
+    const dateLine=dates=>'<small class="week-date">'+dates.map(mm).join(' · ')+'</small>';
+    grid('bankWeeks','Неделя|WB отчёт|WB банк|Ozon отчёт|Ozon банк|Kaspi нетто|353 начислено|3% по банку|Разница',
+      s.weeks.map(w=>({values:[mm(w.start)+' – '+mm(w.end),money(w.wb),w.wbBank===null?'—':money(w.wbBank)+dateLine(w.wbDates),money(w.oz),w.ozBank===null?'—':money(w.ozBank)+dateLine(w.ozDates),money(w.kaspi),money(w.ff),money(w.tax),w.pending?'Частично':money(w.bank-w.accrual)]})));
+    el('bankEnd').innerHTML=item('WB · разница',sumBy(s.weeks,w=>w.wbBank===null?0:w.wbBank-w.wb))+
+      item('Ozon · разница',sumBy(s.weeks,w=>w.ozBank===null?0:w.ozBank-w.oz))+
+      item('Kaspi после удержаний',s.kaspi)+item('Подтверждено до расходов и 3%',sumBy(s.weeks,w=>w.bank));
+  }
+  const col=k=>sumBy(s.outstanding,w=>w[k]??0);
+  const totalCells=['Осталось',marketCell(col('wbBank'),col('wb')),marketCell(col('ozBank'),col('oz')),
+    marketCell(col('kaspi'),col('kaspi')),marketCell(col('bank'),col('accrual')),money(col('tax')),
+    money(col('ads')),money(col('other')),money(col('used353')+s.unassigned),money(s.balance),money(s.zhanna),money(s.kanshai),s.open.length+' нед.'];
+  const table=el('weekPayments'),foot=table.tFoot||table.createTFoot();
+  foot.innerHTML=invalid||selectedWeek?'':'<tr>'+totalCells.map((v,i)=>'<td data-label="'+table.tHead.rows[0].cells[i].textContent+'">'+v+'</td>').join('')+'</tr>';
+  const charged=sumBy(book.warehouse,x=>x.total);
+  const allPaid=s.opening+sumBy(book.warehouse,x=>x.paid);
+  const mismatch=book.warehouseOpening?allPaid!==sumBy(book.warehouse,x=>x.recorded):book.warehouse.some(x=>x.paid!==x.recorded);
+  renderSummary(s,full,mismatch);
+  renderDetail(s,full);
+  for(const button of el('weeklyData').querySelectorAll('[data-close],[data-cost]')){
+    if(writing||dirty||stale)button.disabled=true;
+  }
+  el('ffStatus').className=mismatch?'pending':'ok';
+  el('ffStatus').textContent=mismatch?'Платежи требуют сверки':'Суммы совпадают';
+  el('ffFlow').innerHTML='<div>'+item('Kaspi после удержаний',s.kaspi)+item('Уже переведено 353',-s.paid)+
+   item('После переводов до налога',s.kaspi-s.paid)+'</div><div>'+item('Начислено по '+stamp(last.end),s.fees)+item('Не оплачено на '+stamp(last.end),s.unpaid)+item('Начислено после отчёта',charged-s.fees)+
+   item('К оплате на '+stamp(book.warehouse.at(-1).through),charged-allPaid)+'</div>';
+  el('ffWarn').textContent=(mismatch?'В кабинете и ваших записях разные суммы. Сверьте переводы со складом до повторной оплаты. ':'')+
+    'Данные кабинета по '+stamp(book.warehouse.at(-1).through)+'. Учитываются только подтверждённые вами переводы. Начисления сами по себе не уменьшают остаток.';
+  if(invalid)for(const n of el('weeklyData').querySelectorAll('#weeklyTotals strong,#ffFlow b,#cashOverview strong,#cashMath b'))n.textContent='—';
+  el('weekSaved').textContent=invalid?'Исправьте суммы':writing?'Сохраняю…':dirty?'Есть несохранённые изменения':writable?'Сохранено':'Только просмотр';
+  for(const id of ['storeWeeks','saveWarehouse']){
+    el(id).disabled=busy||invalid||!dirty;el(id).hidden=!writable;
+  }
+  for(const input of el('weeklyData').querySelectorAll('input[type=text]'))input.disabled=busy;
+  el('attach').disabled=writing||(dirty&&!stale);
+  el('syncBook').disabled=writing;
+  for(const id of ['xlsx','shortReport','backupJSON']){
+    el(id).hidden=false;el(id).disabled=writing||invalid||dirty||stale;
+  }
+  el('syncTools').hidden=!cloud||stale;
+  el('fcsv').disabled=writing||invalid||dirty||stale;
+}
+function readWeeklyInputs(){
+  if(!weekWrite()||writing)return;
+  dirty=true;invalid=false;
+  for(const input of el('weeklyData').querySelectorAll('input[data-field]')){
+    const k=input.dataset.field;
+    const v=parseCost(input.value);
+    const target=book.warehouse[Number(input.dataset.idx)];
+    const bad=v===null||!cents(v)||(k==='paid'&&!input.value.trim());
+    input.setAttribute('aria-invalid',String(bad));
+    if(bad)invalid=true;
+    else target[k]=v;
+  }
+  renderWeekly(false);
+}
+function weekCSV(){
+  const s=weeklySummary(book);
+  const rows=s.weeks.map(w=>[w.start,w.end,w.wb,w.wbBank,w.oz,w.ozBank,w.kaspi,w.accrual,w.bank,w.ff,w.ads,w.other,w.tax,w.actual,w.result,w.used353,w.settled,w.left,w.zhanna,w.kanshai,w.payment?'Да':w.installments?'Частично':'Нет',w.payment?.at||'']);
+  return [['Начало','Конец','WB','WB банк','Ozon','Ozon банк','Kaspi нетто','Итого начислено','Итого по банку','353 начислено (справочно)','Реклама','Прочие','3% банк','По банку до переводов 353','По начислениям до переводов 353','Оплачено 353','Распределено','Остаток','Жанна 60%','Каншай 40%','Расчёт закрыт','Отметка UTC'],...rows.map(row=>row.map(v=>typeof v==='number'?(v/100).toFixed(2).replace('.',','):v??'')),[],
+    ['Начислено 353',money(s.fees)],['Фактически оплачено 353',money(s.paid)],
+    ['Осталось оплатить 353 (справочно)',money(s.unpaid)],
+    ['Всего получено после расходов',money(s.actual)],['Уже распределено',money(s.settled)],['Осталось распределить',money(s.due)],['Жанна 60%',money(s.zhanna)],['Каншай 40%',money(s.kanshai)],
+    ['Остаток с ожидаемыми выплатами после переводов 353',money(s.result-s.settled)]];
+}
+
 function calculate(full){
+  if(isWeekly(book))return renderWeekly(full);
   const r=current(), {rows,total:t}=compute(r);
   el('totalsFinance').innerHTML=stat('Осталось до себестоимости',t.result,'После налога, 353 и расходов',true)+
     stat('Выплаты площадок',t.payout,'После удержаний')+stat('Налог 3%',t.tax,'От суммы выплат')+
@@ -113,6 +494,11 @@ function showAccruals(r){
   }).join('');
 }
 function draw(){
+  el('weeklyData').hidden=!isWeekly(book)||stale;
+  if(isWeekly(book)){
+    el('financeData').hidden=true;el('emptyLedger').hidden=true;el('fcsv').hidden=false;el('syncBook').hidden=!file;
+    return renderWeekly(true);
+  }
   const r=current(), paid=r.payment;
   showAccruals(r);
   el('financeData').hidden=false;el('emptyLedger').hidden=true;el('fcsv').hidden=false;el('syncBook').hidden=!file;
@@ -128,25 +514,48 @@ function draw(){
   el('saveBook').hidden=el('markPaid').hidden=!editable();
   calculate(true);
 }
+function closures(b){
+  const marks={};
+  for(const r of isWeekly(b)?b.weekly:b.reports){
+    if(r.payment)marks[isWeekly(b)?'week-'+r.start:r.id]=r.payment.at;
+    for(const [i,p] of (r.installments??[]).entries())marks['part-'+r.start+'-'+i]=p.at;
+  }
+  return marks;
+}
 function load(text,handle){
   const candidate=verify(JSON.parse(text));
+  if(isWeekly(book)&&(!isWeekly(candidate)||candidate.revision<book.revision))throw Error('old-journal');
+  if(isWeekly(candidate)){
+    const known=Number(localStorage.getItem('ecovelle-weekly-revision')||0);
+    if(candidate.revision<known)throw Error('old-journal');
+    const marks=closures(candidate);
+    for(const [key,at] of Object.entries(JSON.parse(localStorage.getItem('ecovelle-closed-v1')||'{}'))){
+      if((key.startsWith('week-')||key.startsWith('part-'))&&marks[key]!==at)throw Error('old-journal');
+    }
+  }
   if(handle){
+    if(!isWeekly(candidate)&&localStorage.getItem('ecovelle-weekly-active'))throw Error('old-journal');
     const closed=JSON.parse(localStorage.getItem('ecovelle-closed-v1')||'{}');
     for(const [id,at] of Object.entries(closed)){
-      if(!candidate.reports.some(r=>r.id===id&&r.payment?.at===at))throw Error('old-journal');
+      if(closures(candidate)[id]!==at)throw Error('old-journal');
     }
-    for(const r of candidate.reports)if(r.payment)closed[r.id]=r.payment.at;
+    if(isWeekly(candidate)){
+      localStorage.setItem('ecovelle-weekly-active','1');
+      localStorage.setItem('ecovelle-weekly-revision',String(candidate.revision));
+    }
+    Object.assign(closed,closures(candidate));
     localStorage.setItem('ecovelle-closed-v1',JSON.stringify(closed));
   }
-  book=candidate;raw=text;file=handle;index=book.reports.length-1;
+  book=candidate;raw=text;file=handle;index=(book.reports?.length||1)-1;el('weekDialog').close();
   dirty=stale=invalid=false;
-  el('payDialog').close();
+  el('payDialog').close();el('expenseDialog').close();
   draw();
-  msg(handle?'Основной журнал открыт. Изменения сохраняются в выбранный файл.':'Копия для просмотра. Статус оплаты может устареть. Откройте основной журнал перед расчётом.',!handle);
+  msg(handle?.cloud?'Общий журнал · версия '+book.revision+' · изменения синхронизируются между устройствами':handle?'Основной журнал подключён. Изменения сохраняются в файл.':'Снимок для просмотра. При первом действии выберите «Журнал Ecovelle.json» и разрешите запись в Chrome.',!handle);
 }
 function lock(){
-  stale=true;el('payDialog').close();draw();
-  msg('Файл изменился или стал недоступен. Обновите журнал и проверьте оплату. Повторно не платите.',true);
+  stale=true;el('weekDialog').close();el('expenseDialog').close();el('payDialog').close();draw();
+  el('fmessage').scrollIntoView({block:'center'});
+  msg(cloud?'Журнал изменился на другом устройстве или пропала связь. Нажмите «Обновить» и проверьте отметку перед повторным действием.':'Файл изменился или стал недоступен. Обновите журнал и проверьте оплату. Повторно не платите.',true);
 }
 const read=async h=>(await h.getFile()).text();
 async function fresh(){
@@ -154,15 +563,18 @@ async function fresh(){
   try{if(await read(file)===raw)return true}catch{}
   lock();return false;
 }
-async function persist(paid){
-  if(!editable()||invalid||writing||(paid&&dirty))return;
+async function persist(paid,start){
+  const weekly=isWeekly(book);
+  if(!(weekly?weekWrite():editable())||invalid||writing||(paid&&dirty))return;
   writing=true;calculate(false);
   for(const i of el('weekTable').querySelectorAll('input'))i.disabled=true;
   try{
-    await navigator.locks.request('ecovelle-ledger-write',async()=>{
+    const withLock=navigator.locks?fn=>navigator.locks.request('ecovelle-ledger-write',fn):fn=>fn();
+    await withLock(async()=>{
       if(!await fresh())return;
-      const copy=structuredClone(book),r=copy.reports[index];
-      if(paid)r.payment={at:new Date().toISOString(),amount:compute(r).total.result,snapshot:JSON.stringify(r.weeks)};
+      const copy=structuredClone(book),r=copy.reports?.[index];
+      if(paid&&weekly)closeWeek(copy,start,new Date().toISOString());
+      else if(paid)r.payment={at:new Date().toISOString(),amount:compute(r).total.result,snapshot:JSON.stringify(r.weeks)};
       copy.revision++;
       const text=JSON.stringify(verify(copy),null,2);
       const out=await file.createWritable({mode:'exclusive'});
@@ -172,12 +584,14 @@ async function persist(paid){
       }catch(e){await out.abort().catch(()=>{});throw e}
       if(await read(file)!==text)throw Error();
       raw=text;book=copy;dirty=false;
+      if(weekly)localStorage.setItem('ecovelle-weekly-revision',String(book.revision));
+      if(paid&&weekly){onlyOpen=true;selectedWeek='';switchView('summaryView');window.scrollTo(0,0)}
       if(paid){
         const closed=JSON.parse(localStorage.getItem('ecovelle-closed-v1')||'{}');
-        closed[r.id]=r.payment.at;
+        Object.assign(closed,closures(copy));
         localStorage.setItem('ecovelle-closed-v1',JSON.stringify(closed));
       }
-      msg(paid?'Оплата отмечена. Этот отчёт закрыт.':'Расходы сохранены в журнале.');
+      msg(paid?(weekly?'Расчёт сохранён. Выплаченная сумма исключена из остатка.':'Оплата отмечена. Этот отчёт закрыт.'):'Изменения сохранены в журнале.');
     });
   }catch{lock()}finally{writing=false;draw()}
 }
@@ -194,21 +608,101 @@ function handleDB(handle){
     };
   });
 }
-el('attach').onclick=async()=>{
-  if(!window.showOpenFilePicker){el('readBook').click();return}
+el('onlyOpen').onclick=()=>{selectedWeek='';onlyOpen=!onlyOpen;renderWeekly(true)};
+el('weeklyData').oninput=e=>{if(e.target.matches('input[data-field]'))readWeeklyInputs()};
+el('storeWeeks').onclick=el('saveWarehouse').onclick=()=>persist(false);
+let expenseStart='',rememberedHandle=null;
+function actionMessage(text){
+  msg(text,true);el('fmessage').scrollIntoView({block:'center'});
+}
+async function connect(action=false){
+  if(cloud)return false;
+  if(!window.showOpenFilePicker){
+    if(action)actionMessage('Для записи откройте «Утро — Финансы.html» в Chrome на Mac и выберите «Журнал Ecovelle.json».');
+    else el('readBook').click();
+    return false;
+  }
   try{
-    const [h]=await showOpenFilePicker({types:[{description:'Журнал Ecovelle',accept:{'application/json':['.json']}}],multiple:false});
+    const h=(action&&rememberedHandle)||(await showOpenFilePicker({types:[{description:'Журнал Ecovelle.json',accept:{'application/json':['.json']}}],multiple:false}))[0];
     if(h.name!=='Журнал Ecovelle.json')throw Error();
-    const writable=await h.requestPermission({mode:'readwrite'})==='granted';
-    load(await read(h),writable?h:null);
-    if(writable)await handleDB(h).catch(()=>{});
-  }catch(e){if(e.message==='old-journal'){msg('Здесь уже отмечали оплату. Выбранная копия устарела. Откройте основной журнал.',true);return}if(e.name!=='AbortError')msg('Проверьте файл «Журнал Ecovelle.json». Журнал не удалось подключить.',true)}
+    if(await h.requestPermission({mode:'readwrite'})!=='granted'){
+      actionMessage('Запись не разрешена. Откройте основной журнал с правом записи. Изменений нет.');return false;
+    }
+    const text=await read(h);
+    if(isWeekly(book)&&JSON.parse(text).revision<book.revision)throw Error('old-journal');
+    load(text,h);
+    rememberedHandle=h;
+    handleDB(h).catch(()=>{});
+    return true;
+  }catch(e){
+    rememberedHandle=null;
+    actionMessage(e.message==='old-journal'?'Выбранная копия устарела. Откройте основной журнал.':
+      'Выберите «Журнал Ecovelle.json» в папке «Финансы Ecovelle» и разрешите запись. Изменений нет.');
+    return false;
+  }
+}
+el('attach').onclick=()=>connect();
+async function weekAction(start,costs){
+  if(cloud&&!weekWrite())return;
+  if(!weekWrite()&&!await connect(true))return;
+  if(!weekWrite()||dirty||writing||!await fresh()||dirty||writing||!weekWrite())return;
+  const s=weeklySummary(book),w=s.weeks.find(r=>r.start===start);
+  if(!w||w.payment){actionMessage('Неделя уже закрыта или отсутствует. Проверьте основной журнал.');return}
+  if(costs){
+    if(lockedCosts(w)){actionMessage('За эту неделю уже был расчёт. Расходы зафиксированы.');return}
+    expenseStart=start;
+    el('costWeek').textContent=title(w);
+    el('adCost').value=w.ads?money(w.ads):'';
+    el('otherCost').value=w.other?money(w.other):'';
+    previewCosts();
+    el('expenseDialog').showModal();return;
+  }
+  if(!w.payable||w.payable!==w.remaining){actionMessage('Нет доступной суммы для полного расчёта. Проверьте расходы.');return}
+  closing=start;
+  const r=w.outstanding;
+  el('confirmWeek').textContent=title(w)+(w.installments?' · доплата по новым поступлениям':'');
+  el('confirmMarkets').innerHTML=[['Wildberries',r.wbBank],['Ozon',r.ozBank],['Kaspi',r.kaspi],['Итого поступило',r.bank],
+    ['Налог 3%',-r.tax],['Реклама',-r.ads],['Прочие расходы',-r.other],['Услуги 353 · оплачено',-r.used353],['Распределено за этот расчёт',w.payable]]
+    .map(([k,v])=>v===null?'<div class="item"><span>'+k+'</span><b>Ожидается</b></div>':item(k,v)).join('')+
+    '<div class="split">'+splitHTML(w)+'</div>';
+  el('settleNote').textContent=(w.pending?'Ещё ждём '+money(w.pending)+' ₸. Позже к распределению попадёт только доплата. ':'')+
+    'После отметки останется '+money(s.balance-w.payable)+' ₸. Подтвердите, если обе доли выплачены. Расходы будут зафиксированы.';
+  el('weekDialog').showModal();
+}
+function previewCosts(){
+  const ads=parseCost(el('adCost').value),other=parseCost(el('otherCost').value);
+  const ok=cents(ads)&&cents(other);
+  el('saveCost').disabled=!ok;
+  if(!ok){el('costPreview').textContent='Укажите суммы от нуля, максимум два знака после запятой.';return}
+  const copy=structuredClone(book),w=copy.weekly.find(r=>r.start===expenseStart);
+  Object.assign(w,{ads,other});
+  const s=weeklySummary(copy),row=s.weeks.find(r=>r.start===expenseStart);
+  el('costPreview').innerHTML=item('Остаток недели',row.left)+'<div class="split">'+splitHTML(row)+'</div>'+
+    (row.left<0?'<p class="error">Расходы превышают поступления недели. Разница уменьшит общий остаток.</p>':'');
+  return {ads,other};
+}
+el('expenseForm').oninput=previewCosts;
+el('cancelCost').onclick=()=>el('expenseDialog').close();
+el('expenseForm').onsubmit=async e=>{
+  e.preventDefault();
+  if(!el('expenseDialog').open||writing||!weekWrite())return;
+  const costs=previewCosts(),w=book.weekly.find(r=>r.start===expenseStart);
+  if(!costs||!w||lockedCosts(w))return;
+  el('expenseDialog').close();
+  Object.assign(w,costs);dirty=true;
+  await persist(false);
+};
+el('noWeek').onclick=()=>el('weekDialog').close();
+el('yesWeek').onclick=()=>{
+  if(!closing||!el('weekDialog').open)return;
+  const start=closing;closing=null;el('weekDialog').close();persist(true,start);
 };
 el('readBook').onchange=async e=>{
   try{load(await e.target.files[0].text(),null)}catch{msg('Неверный формат журнала.',true)}
 };
 el('syncBook').onclick=async()=>{
   if(dirty&&!confirm('Открыть последнюю сохранённую версию и отменить несохранённый ввод?'))return;
+  if(cloud)return reloadCloud(true);
   try{load(await read(file),file)}catch{lock()}
 };
 el('historyList').onchange=e=>{index=Number(e.target.value);draw()};
@@ -235,34 +729,102 @@ el('cancelPaid').onclick=()=>el('payDialog').close();
 el('yesPaid').onclick=()=>{if(!el('paidCheck').checked)return;el('payDialog').close();persist(true)};
 el('fcsv').onclick=async()=>{
   if(file&&!await fresh())return;
-  const r=current(),{rows,total}=compute(r);
-  const csv=[['Период отчёта',title(r)],['Оплата',r.payment?'Отмечено '+r.payment.at:file?'Нет отметки':'Проверить в журнале'],Object.values(columns),
+  const weekly=isWeekly(book),r=current();
+  const {rows,total}=weekly?{}:compute(r);
+  const csv=weekly?weekCSV():[['Период отчёта',title(r)],['Оплата',r.payment?'Отмечено '+r.payment.at:file?'Нет отметки':'Проверить в журнале'],Object.values(columns),
     ...rows.concat(total).map(w=>keys.map(k=>k==='period'?w[k]:(w[k]/100).toFixed(2).replace('.',',')))];
   const a=document.createElement('a');
   a.href=URL.createObjectURL(new Blob(['\ufeff'+csv.map(x=>x.join(';')).join('\r\n')],{type:'text/csv;charset=utf-8'}));
-  a.download='Ecovelle_'+r.id+'.csv';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000);
+  a.download='Ecovelle_'+(weekly?'weekly-'+book.bankThrough:r.id)+'.csv';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000);
 };
+// WEEKLY_IMPORT
+const sessionProof='__UTRO_SESSION__';
+const cloud=/^[a-f0-9]{64}$/.test(sessionProof)?financeStore(sessionProof,'__UTRO_PRIVATE__','__UTRO_PUBLIC__'):null;
+let syncing=false;
+const busyFinance=()=>writing||dirty||el('expenseDialog').open||el('weekDialog').open;
+async function reloadCloud(force=false){
+  if(!cloud||syncing||writing||(!force&&(busyFinance()||el('finance').hidden)))return;
+  syncing=true;
+  const initial=raw;
+  try{
+    if(!file)msg('Подключаю общий журнал…');
+    const text=await read(cloud);
+    if(!writing&&initial===raw&&(force||!busyFinance())&&(!file||stale||text!==raw||force))load(text,cloud);
+  }catch(e){
+    if(!writing&&!busyFinance()){
+      stale=true;el('weeklyData').hidden=true;el('syncBook').hidden=false;el('emptyLedger').hidden=true;
+      msg(e.message==='sync-401'?'Войдите в «Утро» заново.':'Не удалось проверить актуальную версию журнала. Нажмите «Обновить». Не повторяйте выплату до сверки.',true);
+    }
+  }finally{syncing=false}
+}
+function downloadBlob(blob,name){
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(blob);a.download=name;document.body.appendChild(a);a.click();a.remove();
+  setTimeout(()=>URL.revokeObjectURL(a.href),60000);
+}
+for(const id of ['shortReport','xlsx','backupJSON'])el(id).onclick=async()=>{
+  if(!isWeekly(book)||dirty||writing||stale||file&&!await fresh())return;
+  const s=weeklySummary(verify(book)),name='Ecovelle_'+s.weeks[0].start+'_'+s.weeks.at(-1).end+'_v'+book.revision;
+  if(id==='xlsx')downloadBlob(FinanceExport.excel(book,s),name+'.xlsx');
+  if(id==='shortReport')downloadBlob(new Blob([FinanceExport.compact(book,s)],{type:'text/html;charset=utf-8'}),name+'.html');
+  if(id==='backupJSON')downloadBlob(new Blob([JSON.stringify(book,null,2)],{type:'application/json'}),name+'.json');
+};
+el('deltaFile').onchange=async e=>{
+  const input=e.target,upload=input.files[0];input.value='';
+  if(!upload||!cloud||file!==cloud||busyFinance()||stale)return;
+  try{
+    const update=JSON.parse(await upload.text()),nextBook=merge(book,update);
+    checkEvidence(book,nextBook,update);
+    const summary=weeklySummary(nextBook);
+    if(!confirm('Добавить недель — '+(nextBook.weekly.length-book.weekly.length)+'. Новых поступлений за прошлые недели — '+(update.receipts?.length||0)+'. Остаток после обновления '+money(summary.due)+' ₸. Сохранить сверку?'))return;
+    if(!await fresh()||busyFinance()||stale||book.revision!==update.revision)return;
+    writing=true;renderWeekly(false);
+    const out=await cloud.createWritable();
+    await out.write(JSON.stringify(nextBook));await out.close();
+    const saved=await read(cloud);
+    writing=false;load(saved,cloud);
+  }catch{
+    if(writing){writing=false;lock()}
+    else actionMessage('Сверка не загружена. Проверьте версию, документы и суммы обновления.');
+  }
+};
+
 function route(){
   const on=location.hash==='#finance'||!el('sales');
   document.body.classList.toggle('finance-open',on);
   el('finance').hidden=!on;
   if(el('sales')){
     el('sales').hidden=on;
-    el('finLink').textContent=on?'← Продажи':'Финансы';
-    el('finLink').href=on?'#overview':'#finance';
-    el('finLink').setAttribute('aria-current',on?'page':'false');
-    if(on)window.scrollTo(0,0);
+    el('backSales').hidden=false;
+    if(on){
+      if(!dirty&&!writing)switchView('summaryView');
+      window.scrollTo(0,0);
+    }
   }
-  if(on&&file&&!writing)fresh();
+  if(on&&cloud)reloadCloud();
+  else if(on&&file&&!writing)fresh();
 }
 window.addEventListener('hashchange',route);
 window.addEventListener('beforeunload',e=>{if(dirty||writing){e.preventDefault();e.returnValue=''}});
-window.addEventListener('focus',()=>{if(file&&!writing)fresh()});
-window.addEventListener('pageshow',()=>{if(file&&!writing)fresh()});
-window.financeBusy=()=>dirty||writing;
+window.addEventListener('focus',()=>{if(cloud)reloadCloud();else if(file&&!writing)fresh()});
+window.addEventListener('pageshow',()=>{if(cloud)reloadCloud();else if(file&&!writing)fresh()});
+window.financeBusy=busyFinance;
+if(cloud){
+  el('attach').hidden=true;el('emptyLedger').hidden=true;el('fcsv').textContent='CSV';
+  el('syncBook').hidden=false;
+  setInterval(()=>{if(!document.hidden)reloadCloud()},45000);
+  document.addEventListener('visibilitychange',()=>{if(!document.hidden)reloadCloud()});
+}
 route();
-if(el('snapshot'))load(el('snapshot').textContent,null);
-handleDB().then(async h=>{
-  if(h&&!file&&(await h.queryPermission({mode:'readwrite'}))==='granted'&&!file)load(await read(h),h);
+if(el('snapshot')){
+  try{load(el('snapshot').textContent,null)}
+  catch{msg('Снимок устарел или недоступен. Откройте «Журнал Ecovelle.json», чтобы увидеть актуальный остаток.',true)}
+}
+if(!cloud)handleDB().then(async h=>{
+  if(h&&!file)rememberedHandle=h;
+  if(h&&!file&&(await h.queryPermission({mode:'readwrite'}))==='granted'&&!file){
+    const text=await read(h);
+    if(!file&&(!isWeekly(book)||isWeekly(JSON.parse(text))))load(text,h);
+  }
 }).catch(()=>{});
 })();

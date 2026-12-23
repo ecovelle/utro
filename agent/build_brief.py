@@ -93,7 +93,12 @@ def render(data, template=None):
     payload = json.dumps(data, ensure_ascii=False, allow_nan=False).replace('<', '\\u003c').replace('\u2028', '\\u2028').replace('\u2029', '\\u2029')
     if '__FINANCE_HTML__' in template:
         template = template.replace('__FINANCE_HTML__', (HERE / 'finance.html').read_text(encoding='utf-8'))
-        template = template.replace('__FINANCE_JS__', (HERE / 'finance.js').read_text(encoding='utf-8'))
+        scripts=['finance_export.js','finance_sync.js','finance.js']
+        parts=[(HERE / filename).read_text(encoding='utf-8') for filename in scripts]
+        for filename,marker in [('weekly.cjs','function merge('),('weekly_checks.cjs','const day=')]:
+            code=(HERE.parent/'scripts'/filename).read_text(encoding='utf-8')
+            parts[-1]=parts[-1].replace('// WEEKLY_IMPORT',code[code.index(marker):code.index('module.exports')]+'\n// WEEKLY_IMPORT')
+        template = template.replace('__FINANCE_JS__', '\n'.join(parts))
     return template.replace('__DATA__', payload)
 
 

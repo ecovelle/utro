@@ -52,12 +52,169 @@
 #finance td:first-child{grid-column:1/-1;font-weight:700}
 #finance input[type=text]{width:100%;font-size:16px}#finance .f-tools select{max-width:82vw}
 }
+#finance #weekPayments input[type=checkbox]{width:20px;height:20px;accent-color:var(--green);vertical-align:middle}
+#finance #weekPayments input[type=text],#finance #ffMonths input[type=text]{width:115px}
+#finance .closed-week td{background:var(--pale)}
+#finance .week-date{font-size:11px;color:var(--muted);display:block}
+#finance #onlyOpen[aria-pressed=true]{background:var(--pale);color:var(--green)}
+#finance #ffFlow{margin:20px 0 10px}
+#finance #bankEnd{max-width:580px;margin-top:12px}
+#finance #weeklyData summary{cursor:pointer}
+#finance #weeklyData .pending{font-size:11px}
+#finance #weeklyData td{vertical-align:middle}
+#finance #weeklyData button:focus-visible,#finance #weeklyData input:focus-visible{outline:2px solid var(--green)}
+@media(max-width:650px){#finance #weekPayments input[type=text],#finance #ffMonths input[type=text]{width:100%}#finance .item{flex-wrap:wrap}#finance #ffFlow{gap:6px}}
+#finance .weekly-key{padding:10px 12px;background:var(--soft);border-radius:8px;margin:12px 0}
+#finance .weekly-key b{color:var(--ink)}
+#finance #weekPayments td:nth-child(5),#finance #weekPayments td:nth-child(9){background:var(--soft);color:var(--green)}
+#finance #weekPayments td:nth-child(9) b{font-size:14px}
+#finance #weekPayments th{font-weight:650;color:var(--ink)}
+#finance #weekPayments .week-date{font-weight:400;margin-top:3px}
+#finance #weekPayments th:nth-child(2){color:var(--wb)}
+#finance #weekPayments th:nth-child(3){color:var(--oz)}
+#finance #weekPayments th:nth-child(4){color:var(--bad)}
+#finance #weekPayments label{cursor:pointer}
+@media(min-width:651px){
+#finance #weekPayments input[data-field=ads],#finance #weekPayments input[data-field=other]{width:74px}
+#finance #weekPayments input[data-field=partner]{width:105px}
+#finance #weekPayments td,#finance #weekPayments th{padding:11px 5px}
+#finance #weekPayments tr>:first-child{position:sticky;left:0;background:var(--card);z-index:1}
+}
+@media(max-width:650px){#finance #weekPayments td:nth-child(11){grid-column:1/-1}#finance #weekPayments label{display:block;padding:10px;background:var(--soft);border-radius:8px}}
+#backSales{display:inline-flex;margin-bottom:16px}
+#finLink{display:flex;align-items:center;gap:16px;margin-top:20px;padding:18px 22px;white-space:normal}
+#finLink strong{font-size:18px}
+#finLink span{color:var(--muted);font-weight:400}
+#finLink b{margin-left:auto;font-size:23px}
+#finance .finance-nav{display:flex;gap:4px;margin:16px 0;flex-wrap:wrap}
+#finance .finance-nav button{background:transparent;border-color:transparent;color:var(--muted)}
+#finance .finance-nav button[aria-pressed=true],#finance .finance-nav button:hover{background:var(--pale);color:var(--green)}
+#finance .finance-nav button{cursor:pointer}
+#finance .jump{background:none;color:var(--green);border:none;padding:6px 0;cursor:pointer}
+#finance .jump:hover{text-decoration:underline}
+#finance .summary-grid{display:grid;grid-template-columns:1.5fr 1fr;gap:14px;margin:15px 0}
+#finance .summary-grid .panel{margin:0;min-width:0}
+#finance .summary-grid .item{font-size:14px;flex-wrap:wrap}
+#finance .summary-grid .fscroll{margin-top:6px}
+#finance .markets{min-width:0}
+#finance .markets th:nth-child(2),#finance .dot-wb{color:var(--wb)}
+#finance .markets th:nth-child(3),#finance .dot-oz{color:var(--oz)}
+#finance .markets th:nth-child(4),#finance .dot-k{color:var(--bad)}
+#finance .period{display:grid;width:100%;grid-template-columns:110px 1fr 135px 110px;gap:16px;align-items:center;text-align:right;padding:10px;border:0;border-top:1px solid var(--line);border-radius:0}
+#finance .period>span:first-child{text-align:left}
+#finance .bar{display:flex;gap:2px;height:12px;overflow:hidden;border-radius:3px;background:var(--soft)}
+#finance .bar i{background:currentColor;min-width:0}
+#finance .period small{color:var(--muted);font-weight:500}
+#finance .period small.wait{color:#91520e;background:#fff0d5;border-radius:6px;text-align:center;padding:3px}
+#finance .f-tools select{max-width:100%}
+#finance #weekDetails{margin:0 0 16px}
+#finance #weekDetails .item{font-size:14px}
+#finance #weekDetails p{overflow-wrap:anywhere}
+@media(max-width:1080px){#finance .summary-grid{grid-template-columns:1fr}}
+@media(max-width:650px){
+#finLink span{display:none}
+#finance .finance-nav{display:grid;grid-template-columns:1fr 1fr}
+#finance .period{grid-template-columns:1fr 1fr;gap:6px;padding:10px 0}
+#finance .period .bar{grid-row:2;align-self:center}
+#finance .period small{justify-self:end}
+#finance .markets tr:last-child td:last-child{font-weight:700}
+#finance .pair{gap:10px}
+#finance .f-tools{max-width:100%}
+}
+#finance #expenseDialog label{display:grid;grid-template-columns:1fr 1fr;align-items:center}
+#finance #expenseDialog input{width:100%;height:42px;font-size:16px}
+#finance dialog{max-height:92dvh;overflow:auto}
+#finance #weekDialog .item{font-size:14px;padding:6px 0}
+#finance [data-close],#finance [data-cost]{cursor:pointer;font-size:12px;padding:8px}
+#finance [data-close]:disabled{cursor:default}
+#finance .split{display:flex;gap:24px;flex-wrap:wrap;margin-top:12px}
+#finance .split span{display:grid;gap:5px;color:var(--muted);font-size:13px}
+#finance .split b{font-size:19px;color:var(--green)}
+#finance #weekPayments td:nth-child(10),#finance #weekPayments td:nth-child(11){color:var(--green);font-weight:600}
+#finance #weekPayments{min-width:0}
+#finance #weekPayments th,#finance #weekPayments td{font-size:12px}
+#finance #costPreview{margin-bottom:15px}
+#finance #expenseDialog .error{color:var(--red)}
+#finance #weekPayments td:last-child{width:1%}
+@media(min-width:651px){
+ #finance #weekPayments tr>:last-child{position:sticky;right:0;background:var(--card);box-shadow:-1px 0 var(--line)}
+ #finance #weekPayments tr>:last-child button{display:block;width:100%}
+ #finance #weekPayments tr>:last-child button+button{margin-top:4px}
+}
+#finance .panel:has(#trend:empty){display:none}
+@media(max-width:650px){
+ #finance #weekPayments td:last-child{width:auto;grid-column:1/-1}
+ #finance #weekPayments td:nth-child(11){grid-column:auto}
+ #finance #weekPayments button{font-size:14px}
+ #finance #weekPayments td{font-size:13px}
+ #finance .split{gap:12px}
+ #finance .split b{font-size:16px}
+}
 </style>
 <section id="finance" hidden>
+<a id="backSales" class="fin-link" href="#overview" hidden>← Продажи</a>
 <div class="frow"><div><div class="f-label">Ecovelle · Журнал расчётов</div><h1>Финансы</h1></div>
-<div class="f-tools"><button id="attach">Открыть журнал</button><button id="syncBook" hidden>Обновить</button><button id="fcsv" hidden>Скачать CSV</button></div></div>
+<div class="f-tools"><button id="attach">Открыть журнал</button><button id="syncBook" hidden>Обновить</button><button id="xlsx" class="primary" hidden>Скачать Excel</button><button id="shortReport" hidden>Краткий отчёт</button><button id="backupJSON" hidden>Резервная копия</button><button id="fcsv" hidden>Скачать CSV</button></div></div>
 <div id="fmessage" role="status"></div>
 <div id="emptyLedger" class="panel"><h2>Подключите журнал Ecovelle</h2><p>На Mac в Chrome выберите «Журнал Ecovelle.json» в папке «Финансы Ecovelle». Здесь будут выплаты, услуги 353 и отметки об оплате. Файл остаётся на компьютере.</p><p>Пока журнал не открыт, статус оплаты неизвестен.</p></div>
+<div id="weeklyData" hidden>
+<details id="syncTools" hidden><summary>Загрузить проверенную сверку</summary><p>Выберите JSON с новыми неделями и поступлениями. Перед записью будет проверена версия журнала. Сохранённые отметки останутся без изменений.</p><input type="file" id="deltaFile" accept=".json"></details>
+<div class="f-label" id="weeklyDates"></div>
+<nav class="finance-nav" aria-label="Разделы финансов">
+<button data-view="summaryView" aria-pressed="true">Обзор</button>
+<button data-view="weeksView" aria-pressed="false">По неделям</button>
+<button data-view="warehouseView" aria-pressed="false">Услуги 353</button>
+<button data-view="checkView" aria-pressed="false">Сверка с банком</button>
+</nav>
+<section id="summaryView">
+<div class="totals" id="cashOverview"></div>
+<div class="summary-grid">
+<div class="panel"><div class="frow"><h2>Незакрытые поступления, ₸</h2><button class="jump" data-go="checkView">Сверить с банком →</button></div>
+<div class="fscroll"><table id="marketOverview" class="markets"></table></div>
+<p>Kaspi — только Ecovelle после удержаний и возвратов. Обе строки взяты из одной детализации. Разница показана для сверенных выплат WB и Ozon.</p></div>
+<div class="panel"><h2>Из чего сложился остаток</h2><div id="cashMath"></div><p id="withPending"></p><button class="jump" id="warehouseLink" data-go="warehouseView"></button></div>
+</div>
+<div class="panel"><div class="frow"><div><h2>Расчёты с партнёрами</h2><div id="splitOverview" class="split"></div><p id="partnerProgress"></p></div><button class="primary" data-go="weeksView">По неделям →</button></div></div>
+<div class="panel"><div class="frow"><h2>Незакрытые недели, ₸</h2><div class="f-tools"><span class="dot-wb">● Wildberries</span><span class="dot-oz">● Ozon</span><span class="dot-k">● Kaspi</span></div></div>
+<p>Выберите неделю для разбора выплат и расходов. Поступления показаны до вычетов. Суммы, по которым уже рассчитались, исключены.</p><div id="trend"></div></div>
+</section>
+<section id="weeksView" hidden>
+<div class="panel frow"><div><h2>Расчёты с партнёрами</h2><p id="weeklyStatus"></p></div>
+<div class="f-tools"><button id="onlyOpen" aria-pressed="false">Только незакрытые</button><button class="primary" id="storeWeeks">Сохранить</button></div></div>
+<div class="totals" id="weeklyTotals"></div>
+<div class="panel">
+<div class="frow"><h2>Детали недели</h2><div class="f-tools"><button id="prevWeek" aria-label="Предыдущая неделя">←</button><select id="weekChoice" aria-label="Выбор недели"></select><button id="nextWeek" aria-label="Следующая неделя">→</button><button id="showAll">Все недели</button></div></div>
+<p id="weekHint">Выберите неделю в списке или нажмите на даты в таблице.</p>
+<div id="weekDetails" hidden><div class="fscroll"><table id="oneMarket" class="markets"></table></div><p id="transferInfo"></p><div class="pair"><div id="oneKaspi"></div><div id="oneCash"></div></div><p id="oneStatus"></p><div class="frow"><div id="oneSplit" class="split"></div><div id="oneActions" class="f-tools"></div></div><div id="oneHistory"></div></div>
+</div>
+<div class="panel">
+<div class="frow"><h2>Понедельник — воскресенье, ₸</h2><span id="weekSaved" role="status"></span></div>
+<p id="weeklyHelp"></p>
+<p class="weekly-key"><b>Сверху — по банку, снизу — по отчётам.</b> В доли входят только полученные деньги после налога, подтверждённых переводов 353 и ваших расходов.</p>
+<div class="fscroll"><table id="weekPayments"></table></div>
+<p id="allocationNote"></p>
+</div>
+</section>
+<section class="panel" id="warehouseView" hidden>
+<div class="frow"><h2>Kaspi и оплата склада 353</h2><span id="ffStatus"></span></div>
+<p><span id="ffOpening"></span> Начисления склада и данные об оплате в кабинете показаны для сверки. Следующий перевод войдёт в следующий отчёт после вашего подтверждения.</p>
+<div class="fscroll"><table id="ffMonths"></table></div>
+<div id="ffFlow" class="pair"></div>
+<p id="ffWarn"></p><button id="saveWarehouse" class="primary">Сохранить изменения</button>
+</section>
+<section class="panel" id="checkView" hidden><h2>Сверка с банком, ₸</h2><p>Переводы привязаны к неделе начисления. Прочерк означает, что платёж не найден в выписке. Разница учитывает только сопоставленные суммы.</p>
+<div class="fscroll"><table id="bankWeeks"></table></div><div id="bankEnd"></div><p>Kaspi отражён по операциям выписки. Независимой суммы банковских зачислений по каждому товару за неделю в журнале нет.</p></section>
+<dialog id="expenseDialog" aria-labelledby="expenseTitle"><h2 id="expenseTitle">Расходы за неделю</h2><p id="costWeek"></p>
+<form id="expenseForm">
+<label>Реклама, ₸<input id="adCost" type="text" inputmode="decimal" autocomplete="off" placeholder="0,00"></label>
+<label>Прочие расходы, ₸<input id="otherCost" type="text" inputmode="decimal" autocomplete="off" placeholder="0,00"></label>
+<p>Укажите суммы за всю неделю. Не дублируйте здесь услуги 353 и удержания площадок.</p>
+<div id="costPreview" aria-live="polite"></div>
+<div class="f-tools"><button id="cancelCost" type="button">Отмена</button><button id="saveCost" class="primary">Сохранить расходы</button></div></form></dialog>
+<dialog id="weekDialog" aria-labelledby="settleTitle"><h2 id="settleTitle">Расчёт за неделю</h2><p id="confirmWeek"></p><div id="confirmMarkets"></div>
+<p id="settleNote"></p><p>Отметка сохраняется в журнале. Деньги не переводятся.</p>
+<div class="f-tools"><button id="noWeek">Отмена</button><button id="yesWeek" class="primary">Подтверждаю расчёт</button></div></dialog>
+</div>
 <div id="financeData" hidden>
 <div class="panel frow"><div><div class="f-tools"><select aria-label="История отчётов" id="historyList"></select><span id="paidFlag"></span></div><p id="datesInfo"></p></div>
 <div><div class="f-label">Следующий период с</div><strong id="nextDate"></strong></div></div>

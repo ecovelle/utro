@@ -22,12 +22,19 @@ src, dst = sys.argv[1], sys.argv[2]
 pw = passphrase()
 html = open(src, encoding='utf-8').read()
 title = 'Утро Ecovelle'
+manifest,scope='',''
+if '__UTRO_SESSION__' in html and os.environ.get('GITHUB_ACTIONS')=='true':
+    from finance_keys import prepare
+    from history import HISTORY
+    private,public,verifier,scope=prepare(pw,HISTORY)
+    html=html.replace('__UTRO_PRIVATE__',private).replace('__UTRO_PUBLIC__',public)
+    manifest=f'<meta name="utro-sync" content="{verifier}"><meta name="utro-wrap" content="{public}">'
 salt, iv = secrets.token_bytes(16), secrets.token_bytes(12)
 key = PBKDF2HMAC(hashes.SHA256(), 32, salt, ITER).derive(pw.encode('utf-8'))
 ct = AESGCM(key).encrypt(iv, gzip.compress(html.encode('utf-8'), 9), None)
 blob = json.dumps({'gz': 1, 'salt': base64.b64encode(salt).decode(), 'iv': base64.b64encode(iv).decode(), 'iter': ITER, 'ct': base64.b64encode(ct).decode()})
 
-wrapper = f'''<title>{title}</title>
+wrapper = f'''{manifest}<title>{title}</title>
 <style>
 :root{{color-scheme:light;--bg:#f6f7f4;--surface:#ffffff;--line:#e1e8e0;--ink:#20342b;--ink-2:#68796e;--muted:#68796e;--accent:#41674b;--crit:#d03b3b}}
 @media (prefers-color-scheme:dark){{:root:not([data-theme="light"]){{color-scheme:dark;--bg:#111214;--surface:#1a1a19;--line:#2c2c2a;--ink:#f4f4f0;--ink-2:#c3c2b7;--accent:#6da7ec}}}}
@@ -73,13 +80,17 @@ body{{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,-ap
 const E=JSON.parse(document.getElementById('enc').textContent);
 const b64=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
 async function unlock(pw){{
-  const km=await crypto.subtle.importKey('raw',new TextEncoder().encode(pw),'PBKDF2',false,['deriveKey']);
+  const km=await crypto.subtle.importKey('raw',new TextEncoder().encode(pw),'PBKDF2',false,['deriveKey','deriveBits']);
   const key=await crypto.subtle.deriveKey({{name:'PBKDF2',salt:b64(E.salt),iterations:E.iter,hash:'SHA-256'}},km,{{name:'AES-GCM',length:256}},false,['decrypt']);
   const pt=await crypto.subtle.decrypt({{name:'AES-GCM',iv:b64(E.iv)}},key,b64(E.ct));
   if(!E.gz) return new TextDecoder().decode(pt);
   if(!('DecompressionStream' in window)) throw new Error('old-browser');
   const ds=new Blob([pt]).stream().pipeThrough(new DecompressionStream('gzip'));
-  return await new Response(ds).text();
+  const html=await new Response(ds).text();
+  if(!'{scope}')return html;
+  const auth=await crypto.subtle.deriveBits({{name:'PBKDF2',salt:new TextEncoder().encode('{scope}'),iterations:600000,hash:'SHA-256'}},km,256);
+  const proof=Array.from(new Uint8Array(auth),x=>x.toString(16).padStart(2,'0')).join('');
+  return html.replace('__UTRO_SESSION__',proof);
 }}
 function render(html){{
   // самый надёжный способ во всех браузерах (включая Safari): полностью переписать документ расшифрованной страницей
