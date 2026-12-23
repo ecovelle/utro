@@ -5,7 +5,7 @@ const {createHash,randomBytes}=require('node:crypto');
 (async()=>{
  const tmp=fs.mkdtempSync(path.resolve('preview','qa-')),pw=randomBytes(24).toString('hex');
  const py=process.env.PYTHON||'python3';
- const sales='https://utro-ecovelle-sync.orazbaev-zafar.chatgpt.site/',api='https://utro-ecovelle-sync.orazbaev-zafar.chatgpt.site/api/ledger';
+ const sales='https://ecovelle.github.io/utro/',api='https://utro-ecovelle-sync.orazbaev-zafar.chatgpt.site/api/ledger';
  const browser=await chromium.launch({executablePath:process.env.CHROME_PATH||'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',headless:true});
  try{
    const build=()=>{
@@ -20,7 +20,7 @@ const {createHash,randomBytes}=require('node:crypto');
    warehouse:[{month:'2026-11',through:'2026-11-30',total:1000,inPeriod:1000,recorded:0,paid:0}]};
    fs.writeFileSync(tmp+'/journal.json',JSON.stringify(dummy));
    let current=JSON.parse(execFileSync(py,['scripts/seal_ledger.py',tmp+'/gate.html',tmp+'/journal.json'],{encoding:'utf8'}));
-   const load=async width=>{
+   const load=async (width,direct=true)=>{
      const page=await browser.newPage({viewport:{width,height:850}});
      page.on('pageerror',e=>console.log(e.message.slice(0,125)));
      page.setDefaultTimeout(8000);
@@ -37,11 +37,18 @@ const {createHash,randomBytes}=require('node:crypto');
        }
        return route.fulfill({json:current,headers:{'Access-Control-Allow-Origin':'https://ecovelle.github.io'}});
      });
-     await page.goto(sales+'#finance');
-     await page.fill('#pw',pw);await page.click('#btn');await page.waitForSelector('#summaryView');
+     await page.goto(sales+(direct?'#finance':''));
+     assert.ok(await page.isVisible('#gate'));
+     assert.equal(await page.locator('#weeklyData').count(),0);
+     await page.fill('#pw',pw);await page.click('#btn');
+     if(!direct)await page.click('#finLink');
+     await page.waitForSelector('#summaryView');
+     assert.equal(page.url(),sales+'#finance');
+     assert.ok(!await page.isVisible('#attach'));
+     assert.ok(!await page.isVisible('#gate'));
      return page;
    };
-   const mac=await load(1350),phone=await load(390);
+   const mac=await load(1350,false),phone=await load(390);
    const weeks='[data-view="weeksView"]';
    await mac.click(weeks);await mac.click('#weekPayments [data-cost]');
    await mac.fill('#adCost','25,50');await mac.click('#saveCost');await mac.waitForSelector('#weekPayments [data-close]:enabled');
