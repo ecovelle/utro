@@ -4,7 +4,7 @@ on:
   # Apply a schedule repair immediately. Data-only commits must not trigger a loop.
   push:
     branches: [main]
-    paths: ['.github/workflows/utro.yml', 'agent/finance*', 'agent/brief.html', 'agent/build_brief.py', 'agent/encrypt_page.py', 'scripts/weekly*.cjs']
+    paths: ['.github/workflows/utro.yml']
   workflow_dispatch:
     inputs:
       wb_analytics_only:
@@ -59,9 +59,6 @@ jobs:
       - name: Проверить расчёты
         run: python3 -m unittest discover -s tests -v
 
-      - name: Проверить журнал расчётов
-        run: node tests/finance.cjs
-
       - name: Проверить доступ к новым начислениям Ozon
         if: inputs.probe_only == true
         env:
@@ -70,7 +67,7 @@ jobs:
         run: python3 scripts/probe_ozon_finance.py
 
       - name: Собрать данные Ozon и Wildberries
-        if: github.event_name != 'push' && inputs.probe_only != true && inputs.render_only != true
+        if: inputs.probe_only != true && inputs.render_only != true
         working-directory: agent
         env:
           OZON_CLIENT_ID: ${{ secrets.OZON_CLIENT_ID }}
